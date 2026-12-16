@@ -27,7 +27,7 @@ const model=createServer(async(req,res)=>{
  for await (const b of req)body+=b
  const prompt=JSON.parse(body).messages[0].content
  const result=prompt.startsWith('You are a creative producer')
-  ?{kind:'text',title:'A day in the mountains',answer:'Outline for an original film.',description:'A short walk above the clouds.',tags:['film']}
+  ?{kind:'text',title:'A day in the mountains',answer:'Outline for an original film.',description:'A short walk above the clouds.',tags:['film'],drafts:{instagram:'New mountain film',linkedin:'Lessons from filming in the mountains'}}
   :prompt.startsWith('You are a single coding thread')
   ?{summary:'Read the committed project guide.',edits:[]}
   :{answer:'Look at the project overview.',threads:[{repo:0,task:'Inspect the project documentation',files:['README.md']}]}
@@ -151,6 +151,19 @@ try{
  await shot('handoff')
  await page.fill('dialog [name=title]','Edited title')
  await page.waitForSelector('[data-do=handoff-prepare]')
+ await close()
+ await doIt('cr-workflows')
+ await doIt('new-workflow')
+ await page.fill('dialog [name=name]','Weekly film')
+ await page.selectOption('dialog [name=kind]','text')
+ await page.fill('dialog [name=prompt]','Write a brief.')
+ await page.check('dialog [name=linkedin]')
+ await click('dialog button[type=submit]')
+ await doIt('run-template')
+ await click('dialog button[type=submit]')
+ await page.waitForSelector('.cr-entry [data-draft=linkedin]')
+ await click('.cr-entry [data-draft=linkedin]')
+ assert.equal(await page.inputValue('dialog textarea'),'Lessons from filming in the mountains')
  await close()
  await page.setViewportSize({width:900,height:640})
  await shot('compact')

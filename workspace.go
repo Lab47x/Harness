@@ -127,14 +127,15 @@ func (a *App) contextFor(p Project, task ...string) string {
 }
 
 type schedule struct {
-	ID        string         `json:"id"`
-	ProjectID string         `json:"projectId"`
-	Prompt    string         `json:"prompt"`
-	Rate      string         `json:"rate"`
-	Next      time.Time      `json:"next"`
-	Enabled   bool           `json:"enabled"`
-	History   []string       `json:"history"`
-	YouTube   *youtubeTarget `json:"youtube,omitempty"`
+	WorkflowID string         `json:"workflowId,omitempty"`
+	ID         string         `json:"id"`
+	ProjectID  string         `json:"projectId"`
+	Prompt     string         `json:"prompt"`
+	Rate       string         `json:"rate"`
+	Next       time.Time      `json:"next"`
+	Enabled    bool           `json:"enabled"`
+	History    []string       `json:"history"`
+	YouTube    *youtubeTarget `json:"youtube,omitempty"`
 }
 
 func (s *schedule) advance(now time.Time) {
@@ -192,6 +193,8 @@ func (a *App) runDue(now time.Time) {
 		if e == nil {
 			if a.runActive(s.ProjectID) {
 				status = "Skipped overlapping run"
+			} else if s.WorkflowID != "" {
+				e = a.runWorkflow(p, mediaAction{WorkflowID: s.WorkflowID, YouTube: s.YouTube, scheduled: true})
 			} else if p.Kind == "creative" && s.YouTube != nil {
 				e = a.submitMedia(p, mediaAction{ProjectID: p.ID, Prompt: s.Prompt, Kind: "video", YouTube: s.YouTube, scheduled: true})
 			} else if p.Kind == "creative" {
@@ -269,6 +272,15 @@ func (a *App) registerWorkspace(m *http.ServeMux) {
 					}
 				}
 			} else {
+				if x.WorkflowID != "" {
+					p, _ := a.project(x.ProjectID)
+					template, err := a.workflowFor(p, x.WorkflowID)
+					if err != nil || x.YouTube != nil && template.Kind != "video" {
+						fail(w, errors.New("select a compatible workflow for this project"))
+						return
+					}
+					x.Prompt = template.Name + " · " + template.Prompt
+				}
 				if modelRedact(x.Prompt) != x.Prompt {
 					fail(w, errors.New("remove credentials from the schedule instructions"))
 					return

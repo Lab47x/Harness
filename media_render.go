@@ -21,18 +21,21 @@ const creativeInstruction = `You are a creative producer. Respond ONLY with JSON
 For video, use clips in sequence. Use seconds. Each clip uses a source image or video. Choose a duration for each. Start is the trim offset into the source. Fade on a later clip crossfades with its predecessor, reducing total length by the overlap. Use volume 0 to mute existing clip sound. Additional audio entries are audio or video sources mixed at "at" seconds with optional fade-in and fade-out. Narration is optional text read by local speech synthesis only when requested. Captions are optional short timed text. Aspect is landscape, vertical or square. Use at most 32 clips, 16 additional sounds, 90 captions and 30 minutes total. Never invent source IDs or generate commands.`
 
 type mediaPlan struct {
-	Memory      string         `json:"memory,omitempty"`
-	Kind        string         `json:"kind"`
-	Answer      string         `json:"answer"`
-	Title       string         `json:"title"`
-	Description string         `json:"description"`
-	Tags        []string       `json:"tags"`
-	ImagePrompt string         `json:"imagePrompt"`
-	Aspect      string         `json:"aspect"`
-	Clips       []mediaClip    `json:"clips"`
-	Audio       []mediaClip    `json:"audio"`
-	Captions    []mediaCaption `json:"captions"`
-	Narration   string         `json:"narration"`
+	Drafts      map[string]string `json:"drafts,omitempty"`
+	CoverText   string            `json:"coverText,omitempty"`
+	CoverAt     float64           `json:"coverAt,omitempty"`
+	Memory      string            `json:"memory,omitempty"`
+	Kind        string            `json:"kind"`
+	Answer      string            `json:"answer"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Tags        []string          `json:"tags"`
+	ImagePrompt string            `json:"imagePrompt"`
+	Aspect      string            `json:"aspect"`
+	Clips       []mediaClip       `json:"clips"`
+	Audio       []mediaClip       `json:"audio"`
+	Captions    []mediaCaption    `json:"captions"`
+	Narration   string            `json:"narration"`
 }
 type mediaClip struct {
 	Source   string   `json:"source"`
@@ -255,8 +258,8 @@ func (a *App) render(ctx context.Context, plan mediaPlan, sources map[string]med
 		filters = append(filters, audio+fmt.Sprintf("amix=inputs=%d:duration=first:normalize=0,alimiter=limit=0.94[mix]", layers+1))
 		audio = "[mix]"
 	}
-	if len(plan.Captions) > 0 {
-		font := ""
+	font := ""
+	if len(plan.Captions) > 0 || plan.CoverText != "" {
 		for _, candidate := range []string{"/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "C:/Windows/Fonts/arial.ttf"} {
 			if _, err := os.Stat(candidate); err == nil {
 				font = "fontfile='" + strings.ReplaceAll(candidate, ":", "\\:") + "':"
@@ -293,8 +296,27 @@ func (a *App) render(ctx context.Context, plan mediaPlan, sources map[string]med
 		return errors.New("preview did not pass duration or track checks")
 	}
 	thumbnail := strings.TrimSuffix(target, ".mp4") + ".jpg"
-	if err = exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-ss", seconds(min(1, total/3)), "-i", output, "-frames:v", "1", "-q:v", "2", thumbnail).Run(); err != nil {
+	when := min(1, total/3)
+	var cover []string
+	if plan.CoverText != "" {
+		if plan.CoverAt >= total {
+			return errors.New("choose a cover timestamp inside the video")
+		}
+		when = min(plan.CoverAt, max(0, total-0.05))
+		if err = os.WriteFile(filepath.Join(dir, "headline.txt"), []byte(plan.CoverText), 0600); err != nil {
+			return err
+		}
+		size := min(height/8, int(float64(width)*0.88/float64(max(1, len([]rune(plan.CoverText))))))
+		cover = []string{"-vf", fmt.Sprintf("drawbox=x=0:y=ih*0.63:w=iw:h=ih*0.25:color=black@0.65:t=fill,drawtext=%stextfile=headline.txt:expansion=none:fontsize=%d:fontcolor=white:x=(w-text_w)/2:y=h*0.755-text_h/2", font, size)}
+	}
+	thumbArgs := append([]string{"-nostdin", "-v", "error", "-ss", seconds(when), "-i", output}, cover...)
+	thumbCmd := exec.CommandContext(ctx, "ffmpeg", append(thumbArgs, "-frames:v", "1", "-q:v", "2", thumbnail)...)
+	thumbCmd.Dir = dir
+	if err = thumbCmd.Run(); err != nil {
 		return errors.New("could not create the preview thumbnail")
+	}
+	if info, err := os.Stat(thumbnail); err != nil || info.Size() == 0 {
+		return errors.New("no thumbnail frame at this timestamp")
 	}
 	return os.Rename(output, target)
 }

@@ -88,9 +88,19 @@ The current handoff requires no social publishing API key. Posting and verificat
 
 Choose **Schedule prompt** beside a completed version to open Automations with that prompt and project selected. Review the wording and timing before saving. Only the prompt and project carry over. A scheduled task uses the available project sources and latest completed plan at run time. Replace references such as “here” with a precise time or clip name. Image spending still requires an interactive request.
 
+## Run a reusable workflow
+
+Open **Creative → Workflows → New workflow**. Give it a name and instructions, then choose **Video** or **Creative brief**. Harness starts with the current prompt or the selected version's instructions. Select specific source cards before saving to pin those files, or leave them unselected to use the project's current sources. A missing pinned file stops the run. Duplicate a workflow to change its instructions without changing existing schedules.
+
+For channel research, enter a public YouTube channel ID beginning with `UC` or a canonical channel URL. Use only where automated access is authorised. Each run requests that channel's public Atom feed without a browser login or API key, checks channel and video IDs, and takes up to twelve recent entries. The model receives the titles, dates, descriptions and links plus approved project excerpts. The research brief and sample list appear beside the version. This describes a sample of recent posts. It cannot verify private analytics, watch time or what occurs in the footage. Feed errors stop the run. Leave the channel blank to work from your own sources.
+
+Choose a headline cover to have the planner select a frame and write a short headline. Harness draws the headline locally using FFmpeg. One heavy render runs at a time. Select **Instagram** or **LinkedIn** to have the planner write separate drafts for those platforms. Review and copy each draft from the version. Video exports include the drafts in `post.json`. Posting on those sites stays with you.
+
+**Run** creates a new version. **Schedule** allows one-time, hourly, daily and weekly runs. A template retains no delivery access. For a video you can separately attach a currently approved Unlisted Studio upload to this run or schedule. The research channel and upload destination are independent. Verify the destination and both disclosures before proceeding. A schedule requires a live grant for the same destination on each run. Remove linked schedules before deleting a template.
+
 ## Design goals for later releases
 
-The following scenarios describe the intended workflow as it expands. Automated publishing, account and visibility verification, reusable workflow templates, cost estimates, selective regeneration and an integrated approval inbox remain future work.
+The scenarios below extend the current workflow. Independent account and visibility verification, cost estimates, selective regeneration and an integrated approval inbox remain future work.
 
 ### An edit in context
 
