@@ -114,7 +114,8 @@ export function openDraft(x,d,projectId){
  if(!Object.hasOwn(names,d)||!x?.plan?.drafts?.[d])return
  const m=modal(names[d]+' draft',`<p class="hint">Local copy for ${esc(x.title)}. Review your file and account before posting in the browser.</p>
   <textarea rows="8" aria-label="Draft" readonly>${esc(x.plan.drafts[d])}</textarea>
-  <footer class="actions">${btn('Copy text','copy','copy-draft')}${btn('Open '+names[d],'external-link','open-draft','btn primary')}</footer>`)
+  <footer class="actions">${btn('Copy text','copy','copy-draft')}${btn('Publish via API','','social-draft','btn sm')}${btn('Open '+names[d],'external-link','open-draft','btn primary')}</footer>`,560)
+ $('[data-do=social-draft]',m).onclick=async()=>{const {openSocial}=await import('./social.js');await openSocial(projectId,x.id,d)}
  $('[data-do=copy-draft]',m).onclick=async()=>{const box=$('textarea',m);box.select();await navigator.clipboard.writeText(box.value);toast('Draft copied')}
  $('[data-do=open-draft]',m).onclick=()=>api('/api/browser',{action:'open',projectId,url:d==='instagram'?'https://www.instagram.com/':'https://www.linkedin.com/feed/'})
 }
