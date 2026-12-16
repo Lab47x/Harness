@@ -28,6 +28,8 @@ const model=createServer(async(req,res)=>{
  const prompt=JSON.parse(body).messages[0].content
  const result=prompt.startsWith('You are a creative producer')
   ?{kind:'text',title:'A day in the mountains',answer:'Outline for an original film.',description:'A short walk above the clouds.',tags:['film'],drafts:{instagram:'New mountain film',linkedin:'Lessons from filming in the mountains'}}
+  :prompt.startsWith('Research the supplied material')
+  ?'Earlier videos explored mountain trails.'
   :prompt.startsWith('You are a single coding thread')
   ?{summary:'Read the committed project guide.',edits:[]}
   :{answer:'Look at the project overview.',threads:[{repo:0,task:'Inspect the project documentation',files:['README.md']}]}
@@ -167,11 +169,15 @@ try{
  await page.fill('dialog [name=name]','Weekly film')
  await page.selectOption('dialog [name=kind]','text')
  await page.fill('dialog [name=prompt]','Write a brief.')
+ await page.selectOption('dialog [name=research]','notes')
+ await page.fill('dialog [name=channelNotes]','An earlier channel video about hiking')
+ assert.equal(await page.isVisible('dialog [name=channel]'),false)
  await page.check('dialog [name=linkedin]')
  await click('dialog button[type=submit]')
  await doIt('run-template')
  await click('dialog button[type=submit]')
  await page.waitForSelector('.cr-entry [data-draft=linkedin]')
+ assert.ok((await page.locator('.cr-entry:has([data-draft=linkedin]) summary').innerText()).includes('Saved material'))
  await click('.cr-entry [data-draft=linkedin]')
  assert.equal(await page.inputValue('dialog textarea'),'Lessons from filming in the mountains')
  await doIt('social-draft')
