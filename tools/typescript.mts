@@ -25,7 +25,7 @@ function compile(root: string, target: keyof typeof legacy): Map<string, string>
   ], {stdio: 'inherit'})
 
   const reserved = new Set(legacy[target])
-  if (target === 'web') reserved.add('icons.js') // owned by assets.mjs
+  if (target === 'web') reserved.add('icons.js') // owned by assets.mts
 
   const outputs = new Map<string, string>()
   for (const file of readdirSync(stage)) {

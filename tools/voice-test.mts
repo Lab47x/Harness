@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {cleanSpeech} from '../web/voice-text.js'
+import {cleanSpeech, type SpeechContext, type SpeechSettings} from '#web/voice-text'
 
-function clean(text,language='en-GB',context={},config={},project={}){
+function clean(
+ text: string, language = 'en-GB', context: SpeechContext = {},
+ config: Partial<SpeechSettings['config']> = {}, project: Partial<SpeechSettings['project']> = {}
+) {
  const empty={dictionary:'',snippets:''}
  return cleanSpeech(text,{config:{...empty,cleanup:'smart',...config},project:{...empty,...project}},language,context)
 }
@@ -38,7 +41,7 @@ test('project vocabulary wins and snippets never recursively expand',()=>{
  assert.equal(clean('Team new paragraph sign off','en',{}, {snippets:'sign off => Thanks,\\nAlex'}),'Team\n\nThanks,\nAlex.')
 })
 test('light cleanup honours regional spelling and explicit vocabulary without contextual edits',()=>{
- const config={cleanup:'light',dictionary:'color => Color'}
+ const config={cleanup:'light',dictionary:'color => Color'} satisfies Partial<SpeechSettings['config']>
  assert.equal(clean('Um, color comma center at one minute twenty','en-GB',{creative:true},config),'Color, centre at one minute twenty.')
  assert.equal(clean('organise the centre','en-US',{},config),'organize the center.')
 })
