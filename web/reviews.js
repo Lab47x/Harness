@@ -251,11 +251,18 @@ export async function renderReviews(root, project, projects) {
         return active.id;
     }
     function onError(e) { toast(problem(e)); }
-    async function load() {
+    async function load(pid = projectID) {
         const seq = ++sequence;
-        const next = await inbox();
+        const next = await inbox(pid);
         if (disconnected() || seq !== sequence)
             return;
+        // Switch the project and its policies together, including on shared checkouts.
+        if (pid !== projectID) {
+            projectID = pid;
+            repo = '';
+            filters = {};
+            active = available.find(p => p.id === pid) || available[0];
+        }
         data = next;
         current = null;
         selectedLines.clear();
@@ -295,6 +302,11 @@ export async function renderReviews(root, project, projects) {
         timer = setTimeout(async () => {
             if (disconnected())
                 return;
+            // A background refresh must not interrupt an explicit host operation.
+            if (find('[data-rv=sync]:disabled,[data-rv=protection]:disabled')) {
+                schedule();
+                return;
+            }
             if (document.querySelector('dialog[open]') || page.contains(document.activeElement) && document.activeElement?.matches('input,textarea,select') || find('.rv-diff') || find('details[open]') || find('input[name=chosen]:checked')) {
                 schedule();
                 return;
@@ -735,11 +747,17 @@ export async function renderReviews(root, project, projects) {
                     return () => detail(id, pid);
                 });
             }
-            case 'sync':
-                for (const p of repos().filter(p => !repo || p === repo))
-                    if (['GitHub', 'GitLab'].includes(grant(p).provider))
-                        await post('sync', { repo: p });
+            case 'sync': {
+                const requested = sequence;
+                for (const p of repos().filter(p => !repo || p === repo)) {
+                    if (!['GitHub', 'GitLab'].includes(grant(p).provider))
+                        continue;
+                    await post('sync', { repo: p });
+                    if (disconnected() || sequence !== requested)
+                        return;
+                }
                 return load();
+            }
             case 'detail':
             case 'finding':
                 await detail(value, stringValue(target.dataset.project));
@@ -903,12 +921,19 @@ export async function renderReviews(root, project, projects) {
         const { name: n, value: v } = e.target;
         try {
             if (n === 'project') {
-                page.dataset.noVoice = '';
-                projectID = v;
-                repo = '';
-                filters = {};
-                active = available.find(p => p.id === v) || available[0];
-                await load();
+                const picker = e.target;
+                page.inert = true;
+                clearTimeout(timer);
+                try {
+                    await load(v);
+                }
+                finally {
+                    page.inert = false;
+                    if (picker.isConnected) {
+                        picker.value = projectID;
+                        schedule();
+                    }
+                }
             }
             else if (n === 'repo') {
                 repo = v;

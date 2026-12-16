@@ -47,7 +47,10 @@ test('local static journey and guided review playback',async t=>{
  const browser=await chromium.launch({channel:'chrome',headless:true})
  t.after(()=>browser.close())
  const context=await browser.newContext({serviceWorkers:'block'})
- const project={id:'demo',name:'Client',kind:'coding',repos:['/app']}
+ const project={id:'demo',name:'Client',kind:'coding',repos:['/app','/other']}
+ const grant={provider:'GitHub',server:'',slug:'fixture/project',branch:'',author:'',label:'',file:'',
+  monitor:true,outside:true,drafts:true,push:false,create:false,publish:false,report:true,merge:false,protect:true}
+ const grants={'/app':grant,'/other':{...grant,slug:'fixture/other'}}
  const rules={required:['Classification'],block:['P1'],journey,tests:[],minimum:0,risk:'Critical',attempts:2,
    image:'test-image',standards:'',threat:'',related:null,strictness:'Standard'}
  const seen: string[]=[]
@@ -60,6 +63,9 @@ test('local static journey and guided review playback',async t=>{
    diff:'diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-before\n+after\ndiff --git a/z.js b/z.js\n@@ -1 +1 @@\n-before\n+Onboard()'}
  const files=new Set(['/ui.js','/icons.js','/reviews.js','/transport.js','/studio-grant.js'])
  const delayedLookup=Promise.withResolvers<void>(),delayedStart=Promise.withResolvers<void>()
+ const delayedInbox=Promise.withResolvers<void>(),delayedSync=Promise.withResolvers<void>()
+ const syncStarted=Promise.withResolvers<void>()
+ const synced: unknown[]=[]
  const opened: string[]=[]
  await context.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url())
@@ -69,11 +75,18 @@ test('local static journey and guided review playback',async t=>{
   if(u.pathname!=='/api/reviews')return route.abort()
   if(req.method()==='GET'){
    const pid=u.searchParams.get('project')
+   if(synced.length&&pid===project.id)await delayedInbox.promise
    const item=pid==='second'?{...review,project:pid,title:'Second project'}:review
    if(u.searchParams.get('id'))opened.push(item.project)
-   return route.fulfill({json:u.searchParams.get('id')?item:{items:[item],policies:{'/app':rules},grants:{}}})
+   return route.fulfill({json:u.searchParams.get('id')?item:{items:[item],policies:{'/app':rules},grants}})
   }
   const data=record(req.postDataJSON())
+  if(data.action==='sync'){
+   synced.push([data.project,data.repo])
+   syncStarted.resolve()
+   await delayedSync.promise
+   return route.fulfill({json:true})
+  }
   if(data.action==='start'){
    await delayedStart.promise
    return route.fulfill({json:review.id})
@@ -144,5 +157,19 @@ test('local static journey and guided review playback',async t=>{
  await page.waitForFunction(button=>!button.hasAttribute('disabled'),confirm)
  assert.equal(opened.length,before)
  assert.equal(await page.locator('select[name=project]').inputValue(),'second')
+ const sync=await page.locator('[data-rv=sync]').elementHandle()
+ const syncing=posted()
+ await click('Sync requests')
+ await Promise.all([syncing,syncStarted.promise])
+ const loading=page.waitForRequest(r=>new URL(r.url()).searchParams.get('project')===project.id)
+ await page.selectOption('[name=project]',project.id)
+ await loading
+ assert.equal(await page.locator('.rv').evaluate(el=>el.hasAttribute('inert')),true)
+ delayedInbox.resolve()
+ await page.locator('[data-rv=detail][data-project=demo]').waitFor()
+ delayedSync.resolve()
+ await page.waitForFunction(button=>!button.hasAttribute('disabled'),sync)
+ assert.deepEqual(synced,[['second','/app']])
+ assert.equal(await page.locator('.rv').evaluate(el=>el.hasAttribute('inert')),false)
  assert.deepEqual(errors,[])
 })
