@@ -1,3 +1,7 @@
+# TypeScript preserves source line endings inside multiline template literals.
+/src/**/*.ts text eol=lf
+/src/**/*.cts text eol=lf
+/tools/*.mts text eol=lf
 /web/voice-text.js text eol=lf linguist-generated=true
 /web/transport.js text eol=lf linguist-generated=true
 /web/studio-grant.js text eol=lf linguist-generated=true
