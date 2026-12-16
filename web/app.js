@@ -1,5 +1,6 @@
 import {api,esc,icon,btn,ib,modal,closeModal,toast,$,$$,options,fields,foot,shortDate} from './ui.js'
 import {openSession,setBackground} from './transport.js'
+import {providerSettings} from './provider-settings.js'
 import {initVoice,toggleVoice,renderVoice} from './voice.js'
 import {renderVault} from './vault.js'
 import {renderReviews} from './reviews.js'
@@ -47,8 +48,9 @@ async function go(to,keep=false){
  let dispose
  try{
   if(page==='coding'||page==='creative'){
-   prov=project?await api('/api/providers?projectId='+project.id):null
+   const settings=project?await providerSettings(project.id):null
    if(!root.isConnected)return
+   prov=settings
    if(page==='creative'&&project)dispose=await creative(root,active(),composer,selected)
    else dispose=await coding(root)
   }else if(page==='reviews')dispose=await renderReviews(root,project,projects)
