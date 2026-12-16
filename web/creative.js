@@ -17,10 +17,24 @@ export async function creative(root, workspace, composer, selected = '') {
     if (!project)
         return;
     const projectId = project.id, projectName = project.name;
-    const { read, post, exportTo } = mediaClient(projectId);
+    const { read, post: mutate, exportTo } = mediaClient(projectId);
     let state = await read(), timer, current = '', lastPreview = '', kind = 'auto', playhead = 0, attach = null;
     if (!root.isConnected)
         return;
+    let readEpoch = 0;
+    async function readCurrent() {
+        const before = state, epoch = readEpoch;
+        const next = await read();
+        return state === before && epoch === readEpoch ? next : state;
+    }
+    const post = async (action) => {
+        const before = state;
+        const next = await mutate(action);
+        // Ignore polls started before the save, even while reading back a change
+        // that overlapped a prior poll. They may refer to a job that just ended.
+        readEpoch++;
+        return state === before || !root.isConnected ? next : readCurrent();
+    };
     const chosen = new Set();
     const versions = () => state.items.filter(x => x.status === 'complete');
     const active = () => state.items.find(x => x.status === 'running' || x.youtubeStatus === 'uploading');
@@ -101,13 +115,7 @@ export async function creative(root, workspace, composer, selected = '') {
         const consume = analysis.bind(request);
         const next = await post(request);
         consume();
-        if (!root.isConnected)
-            return;
-        state = next;
-        if (state.items[0]?.status === 'complete')
-            activate(state.items[0]);
-        redraw();
-        schedule();
+        applyState(next, true);
     });
     $('.cr-input', root).append(input);
     const prompt = $('textarea', input);
@@ -239,40 +247,45 @@ export async function creative(root, workspace, composer, selected = '') {
         conversation();
         setMode(kind);
     }
+    function applyState(next, started = false) {
+        if (!root.isConnected)
+            return;
+        const previous = state.items[0], last = active();
+        state = next;
+        if (started)
+            setAttachment(null);
+        if (started || (!prompt.value.trim() && !attach)) {
+            const latest = state.items[0];
+            if (latest?.status === 'complete' && (started || latest.id !== previous?.id))
+                activate(latest);
+            else if (last?.status === 'running') {
+                const item = byId(last.id);
+                if (item?.status === 'complete')
+                    activate(item);
+            }
+        }
+        redraw();
+        schedule();
+    }
     function schedule() {
         clearTimeout(timer);
-        // A settings save or source import can finish this job before the poll returns.
         const last = active();
         if (!last || !root.isConnected)
             return;
         timer = setTimeout(async () => {
             if (!root.isConnected)
                 return;
-            const id = last.id;
             try {
-                if (active()) {
-                    const before = state;
-                    const fresh = await read();
-                    if (!root.isConnected)
-                        return;
-                    const pending = active();
-                    if (pending && pending.id !== id)
-                        return;
-                    if (state === before)
-                        state = fresh;
-                }
-                const item = byId(id);
-                if (item?.status === 'complete' && last.status === 'running' && !prompt.value.trim() && !attach) {
-                    current = id;
-                    playhead = item.playhead || 0;
-                    if (item.workflowId)
-                        kind = 'auto';
-                    else if (item.kind === 'image')
-                        kind = 'image';
-                }
-                if (!active() || item?.status !== last.status || item?.youtubeStatus !== last.youtubeStatus)
-                    redraw();
-                else if (item?.youtubeMessage !== last.youtubeMessage || item?.step !== last.step)
+                const fresh = await readCurrent();
+                if (!root.isConnected)
+                    return;
+                if (fresh === state)
+                    return schedule();
+                const item = fresh.items.find(x => x.id === last.id);
+                if (item?.status !== last.status || item.youtubeStatus !== last.youtubeStatus)
+                    return applyState(fresh);
+                state = fresh;
+                if (item.youtubeMessage !== last.youtubeMessage || item.step !== last.step)
                     conversation();
             }
             catch (e) {
@@ -399,19 +412,11 @@ export async function creative(root, workspace, composer, selected = '') {
                     setAttachment(null);
                     closeModal();
                     try {
-                        state = await post({ action: 'youtube', itemId: item.id, youtube: target, studioGrant: grant.id });
+                        applyState(await post({ action: 'youtube', itemId: item.id, youtube: target, studioGrant: grant.id }));
                     }
                     catch (err) {
-                        state = await read();
-                        if (root.isConnected) {
-                            redraw();
-                            schedule();
-                        }
+                        applyState(await readCurrent());
                         throw err;
-                    }
-                    if (root.isConnected) {
-                        redraw();
-                        schedule();
                     }
                 }
                 finally {
@@ -422,14 +427,14 @@ export async function creative(root, workspace, composer, selected = '') {
         check();
     }
     function imageSettings() {
-        openImageSettings(state, post, next => { state = next; setMode(kind); });
+        openImageSettings(state, post, applyState);
     }
     function ffmpegGuide() {
         const m = modal('Set up local video rendering', `<p>Install a build of FFmpeg that includes ffprobe, H.264 encoding and the drawtext filter for captions. Add both executables to your system PATH and restart Harness.</p>
    <p class="hint">Check the installation in a terminal with <code>ffmpeg -version</code> and <code>ffprobe -version</code>. Your original footage stays on disk.</p>
    <footer class="actions">${btn('Check again', 'refresh-cw', 'recheck')}${btn('FFmpeg downloads', 'external-link', 'download', 'btn primary')}</footer>`);
         $('[data-do=download]', m).onclick = () => api('/api/browser', { projectId, action: 'open', url: 'https://ffmpeg.org/download.html' });
-        $('[data-do=recheck]', m).onclick = async () => { state = await read(); setMode(kind); if (state.ffmpeg)
+        $('[data-do=recheck]', m).onclick = async () => { applyState(await readCurrent()); if (state.ffmpeg)
             closeModal(); toast(state.ffmpeg ? 'Video tools available' : 'FFmpeg or ffprobe is still missing.'); };
     }
     function inspectSource(s) {
@@ -447,9 +452,8 @@ export async function creative(root, workspace, composer, selected = '') {
         b.onclick = async () => {
             b.disabled = true;
             try {
-                state = await post({ action: 'import', sourceIds: [s.id] });
+                applyState(await post({ action: 'import', sourceIds: [s.id] }));
                 closeModal();
-                sources();
                 toast('Source imported');
             }
             finally {
@@ -506,11 +510,7 @@ export async function creative(root, workspace, composer, selected = '') {
         switch (d.do) {
             case 'cr-workflows':
                 workflows({ projectId, state, prompt: prompt.value || currentItem()?.prompt || '', kind: kind === 'auto' ? currentItem()?.kind : kind, chosen: [...chosen], post, root,
-                    update: (data, started) => { state = data; if (started) {
-                        setAttachment(null);
-                        if (data.items[0]?.status === 'complete')
-                            activate(data.items[0]);
-                    } redraw(); schedule(); } });
+                    update: applyState });
                 break;
             case 'cr-youtube':
                 openStudioUpload();
@@ -551,11 +551,12 @@ export async function creative(root, workspace, composer, selected = '') {
             case 'cr-package':
                 preparePost(currentItem());
                 break;
-            case 'cr-stop':
-                state = await post({ action: 'stop' });
-                redraw();
-                schedule();
+            case 'cr-stop': {
+                const itemId = b.closest('[data-entry]')?.dataset.entry;
+                if (itemId && itemId === active()?.id)
+                    applyState(await post({ action: 'stop', itemId }));
                 break;
+            }
         }
     });
     async function exportPackage(x, b, save) {
@@ -690,15 +691,13 @@ export async function creative(root, workspace, composer, selected = '') {
                 }
             };
         function update(data) {
-            state = data;
+            applyState(data);
             const updated = byId(itemId);
             if (!updated)
                 throw Error('This version is no longer available.');
             x = updated;
             if (f.isConnected)
                 status();
-            if (root.isConnected)
-                conversation();
         }
         const save = async () => update(await post({ action: 'package', itemId, ...copy() }));
         $('[data-do=save-copy]', f).onclick = async () => { await save(); toast('Copy saved for this version'); };
@@ -745,7 +744,7 @@ export async function creative(root, workspace, composer, selected = '') {
                 }
             }
             catch (err) {
-                const fresh = await read();
+                const fresh = await readCurrent();
                 if (fresh.items.find(v => v.id === itemId)?.handoffs?.[0]?.changed)
                     update(fresh);
                 throw err;
@@ -758,24 +757,14 @@ export async function creative(root, workspace, composer, selected = '') {
     async function refreshJobs(manual = false) {
         if (!root.isConnected || (!manual && document.hidden))
             return;
-        const before = state;
+        readEpoch++;
         try {
-            const fresh = await read();
-            if (!root.isConnected || state !== before)
+            const fresh = await readCurrent();
+            if (!root.isConnected || fresh === state)
                 return;
             if (!manual && JSON.stringify(fresh.items) === JSON.stringify(state.items))
                 return;
-            state = fresh;
-            const latest = state.items[0];
-            if (latest?.status === 'complete' && !prompt.value.trim() && !attach &&
-                (latest.id !== before.items[0]?.id || before.items[0]?.status === 'running')) {
-                current = latest.id;
-                playhead = latest.playhead || 0;
-                if (latest.workflowId)
-                    kind = 'auto';
-            }
-            redraw();
-            schedule();
+            applyState(fresh);
             if (manual)
                 toast('Sources and versions refreshed');
         }

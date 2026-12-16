@@ -89,14 +89,14 @@ func (a *App) queueUploadLocked(p Project, items []mediaItem, i int, target *you
 		return err
 	}
 	if a.studio.active == nil {
-		a.studio.active = map[string]context.CancelFunc{}
+		a.studio.active = map[string]*activeMediaJob{}
 	}
 	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parent, 29*time.Minute)
-	a.studio.active[p.ID] = cancel
+	a.studio.active[p.ID] = &activeMediaJob{itemID: x.ID, cancel: cancel}
 	go func() {
 		defer cancel()
 		update := func(message string) error {

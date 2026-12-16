@@ -115,7 +115,7 @@ export type WorkflowRun = {projectId: string; workflowId: string} &
 
 type MediaAction =
   | StartTask
-  | {action: 'stop'}
+  | {action: 'stop'; itemId: string}
   | {action: 'import'; sourceIds: string[]}
   | {action: 'settings'; imageProviders: ProviderUpdate[]}
   | {action: 'save-workflow'; workflow: Omit<Workflow, 'id'>}
@@ -218,7 +218,7 @@ function readItem(value: unknown): MediaItem {
 }
 
 function stateFrom(value: unknown, projectId: string): MediaState {
-  if (!isRecord(value) || (value.projectId !== undefined && value.projectId !== projectId)) {
+  if (!isRecord(value) || value.projectId !== projectId) {
     throw Error('Unexpected Creative project. Refresh to try again.')
   }
   const {sources, items, imageProviders = [], workflows, ffmpeg, imageReady, imageLocalOnly} = value
@@ -228,11 +228,11 @@ function stateFrom(value: unknown, projectId: string): MediaState {
       (workflows != null && (!Array.isArray(workflows) || !workflows.every(workflow))) ||
       (ffmpeg !== undefined && typeof ffmpeg !== 'boolean') ||
       (imageReady !== undefined && typeof imageReady !== 'boolean') ||
-      (imageLocalOnly !== undefined && typeof imageLocalOnly !== 'boolean')) {
+      typeof imageLocalOnly !== 'boolean') {
     throw Error('Unexpected Creative response. Refresh to try again.')
   }
   return {sources, items: items.map(readItem), imageProviders, workflows: workflows ?? [],
-    ffmpeg: ffmpeg ?? false, imageReady: imageReady ?? false, imageLocalOnly: imageLocalOnly ?? false}
+    ffmpeg: ffmpeg ?? false, imageReady: imageReady ?? false, imageLocalOnly}
 }
 
 // Export is the sole /api/media operation that returns a path instead of state.

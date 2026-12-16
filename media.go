@@ -20,11 +20,16 @@ import (
 	"time"
 )
 
+type activeMediaJob struct {
+	itemID string
+	cancel context.CancelFunc
+}
+
 type mediaStudio struct {
 	renderSlot chan struct{}
 	mu         sync.Mutex
 	nonce      string
-	active     map[string]context.CancelFunc
+	active     map[string]*activeMediaJob
 	probes     map[string]mediaProbe
 	export     *mediaExportGrant
 }
@@ -232,19 +237,26 @@ func (a *App) mediaData(p Project) (mediaState, error) {
 		return state, err
 	}
 	state.mediaSettings = settings
-	if err := a.load("media-items-"+p.ID, &state.Items); err != nil {
+	// Read the active identity and its saved state together. A previous crash
+	// can leave another item marked running while this project uploads a video.
+	a.studio.mu.Lock()
+	job := a.studio.active[p.ID]
+	err = a.load("media-items-"+p.ID, &state.Items)
+	a.studio.mu.Unlock()
+	if err != nil {
 		return state, err
 	}
 	for i := range state.Items {
 		x := &state.Items[i]
+		active := job != nil && job.itemID == x.ID
 		if x.WorkflowID != "" && x.Status == "complete" {
 			x.WorkflowSources = x.workflowSources(state.Workflows)
 		}
-		if x.YouTubeStatus == "uploading" && !a.mediaActive(p.ID) {
+		if x.YouTubeStatus == "uploading" && !active {
 			x.YouTubeStatus = "uncertain"
 			x.YouTubeMessage = "Interrupted. Check Studio for this video before continuing."
 		}
-		if x.Status == "running" && !a.mediaActive(p.ID) {
+		if x.Status == "running" && !active {
 			x.Status = "paused"
 			x.Error = "Interrupted. Check the last result before retrying."
 		}
@@ -358,8 +370,10 @@ func (a *App) registerMedia(m *http.ServeMux) {
 				err = a.updatePackage(p.ID, q)
 			case "stop":
 				a.studio.mu.Lock()
-				if cancel := a.studio.active[p.ID]; cancel != nil {
-					cancel()
+				// A scheduled job may have replaced the one shown by the UI.
+				// A stale Stop just refreshes the client's view of the project.
+				if job := a.studio.active[p.ID]; job != nil && job.itemID == q.ItemID {
+					job.cancel()
 				}
 				a.studio.mu.Unlock()
 			case "settings":
@@ -457,7 +471,7 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 	a.studio.mu.Lock()
 	defer a.studio.mu.Unlock()
 	if a.studio.active == nil {
-		a.studio.active = map[string]context.CancelFunc{}
+		a.studio.active = map[string]*activeMediaJob{}
 	}
 	if a.studio.active[p.ID] != nil {
 		return errors.New("a creative task is already running")
@@ -500,7 +514,7 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
-	a.studio.active[p.ID] = cancel
+	a.studio.active[p.ID] = &activeMediaJob{itemID: item.ID, cancel: cancel}
 	go func() {
 		defer cancel()
 		step := func(label string) error {
