@@ -28,12 +28,13 @@ export async function creative(root, workspace, composer, selected = '') {
         return state === before && epoch === readEpoch ? next : state;
     }
     const post = async (action) => {
-        const before = state;
+        const before = state, epoch = readEpoch;
         const next = await mutate(action);
-        // Ignore polls started before the save, even while reading back a change
-        // that overlapped a prior poll. They may refer to a job that just ended.
+        // A scheduled-start notification can precede its GET response. Both
+        // that event and an already applied poll make this snapshot ambiguous.
+        const overlap = state !== before || epoch !== readEpoch;
         readEpoch++;
-        return state === before || !root.isConnected ? next : readCurrent();
+        return overlap && root.isConnected ? readCurrent() : next;
     };
     const chosen = new Set();
     const versions = () => state.items.filter(x => x.status === 'complete');
