@@ -272,6 +272,7 @@ export async function renderReviews(root: HTMLElement,project: Project | null,pr
   schedule()
  }
  async function detail(id: string,pid: string,keep=false){
+  if(disconnected()||(projectID&&projectID!==pid))return
   const seq=++sequence
   const next=reviewFrom(record(await get(id,pid)))
   if(disconnected()||seq!==sequence)return
@@ -361,7 +362,9 @@ export async function renderReviews(root: HTMLElement,project: Project | null,pr
   const form=$<HTMLFormElement>('.rv-form',box)
   // The shared dialog is outside the review page and needs its own scope.
   scopeVoice(form,current?.project??projectID)
-  const originalProject=active?.id,originalVersion=current?.version
+  const owner=active,review=current,opened=sequence
+  const stillOpen=()=>form.isConnected&&box.open&&!disconnected()&&
+   active===owner&&current===review&&sequence===opened
   $('[data-rv=close]',form).onclick=()=>closeModal()
   form.onsubmit=async event=>{
    event.preventDefault()
@@ -369,10 +372,12 @@ export async function renderReviews(root: HTMLElement,project: Project | null,pr
    if(submit.disabled)return
    submit.disabled=true
    try{
-    if(disconnected()||active?.id!==originalProject||current?.version!==originalVersion)throw Error('Project or revision changed. Open this action again.')
+    if(!stillOpen())throw Error('Project or revision changed. Open this action again.')
     const after=await save(fields(form))
-    if(form.isConnected)closeModal()
-    if(!disconnected())await (after?after():current?detail(current.id,current.project,true):load())
+    // A dismissed request can finish after another project's inbox opens.
+    if(!stillOpen())return
+    closeModal()
+    await (after?after():current?detail(current.id,current.project,true):load())
    }catch(e){onError(e)}finally{submit.disabled=false}
   }
   return form
@@ -443,7 +448,14 @@ export async function renderReviews(root: HTMLElement,project: Project | null,pr
     }
     await post('policy',{repo:path,policy,grant,token:provider==='Local'?'':f.get('token').trim()})
     toast('Review rules saved')
-    return async()=>{data=await inbox(pid);if(current)await detail(current.id,current.project,true);else await load()}
+    return async()=>{
+     if(!current)return load()
+     const seq=++sequence
+     const updated=await inbox(pid)
+     if(disconnected()||seq!==sequence)return
+     data=updated
+     await detail(current.id,current.project,true)
+    }
    },580)
    const refresh=()=>{
     const f=fields(form)
@@ -728,7 +740,9 @@ export async function renderReviews(root: HTMLElement,project: Project | null,pr
     })
    }
    case 'protection':{
+    const requested=sequence
     const summary=stringValue(await post('protection'))
+    if(disconnected()||sequence!==requested||current!==r||document.querySelector('dialog[open]'))return
     const can=grant(r.repo).provider==='GitHub'&&grant(r.repo).protect&&r.rules.required.length>0&&!summary.includes('Merge queue')
     return dialog('Branch protection',`<p>${text(summary)}</p>${can?`<p>Require ${text(r.rules.required.join(', '))} for all requests to ${text(r.target)}, including forks and drafts. The machine and reviewer must be available. Commit statuses from other publishers can satisfy these checks. Verify bypasses and expected sources in GitHub.</p>${field('Type the target branch to confirm',input('target',''))}`:''}`,can?'Create ruleset':'Done',async f=>{if(can)await post('protect',{value:f.get('target')})})
    }
