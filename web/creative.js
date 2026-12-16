@@ -169,7 +169,11 @@ export async function creative(root,{project,account,showProject},composer,selec
     if(!root.isConnected||active()?.id!==id)return
     state=fresh
     const item=byId(id)
-    if(item?.status==='complete'&&last.status==='running'){current=id;playhead=item.playhead||0;if(item.kind==='image')kind='image'}
+    if(item?.status==='complete'&&last.status==='running'&&!prompt.value.trim()&&!attach){
+     current=id;playhead=item.playhead||0
+     if(item.workflowId)kind='auto'
+     else if(item.kind==='image')kind='image'
+    }
     if(!active()||item?.status!==last.status||item?.youtubeStatus!==last.youtubeStatus)redraw()
     else if(item?.youtubeMessage!==last.youtubeMessage||item?.step!==last.step)conversation()
    }catch(e){toast(e.message)}
@@ -345,7 +349,7 @@ export async function creative(root,{project,account,showProject},composer,selec
     break
    }
    case 'cr-add':showProject('creative',project);break
-   case 'cr-refresh':state=await read();sources();setMode(kind);toast('Sources refreshed');break
+   case 'cr-refresh':await refreshJobs(true);break
    case 'cr-settings':imageSettings();break
    case 'cr-ffmpeg':ffmpegGuide();break
    case 'cr-export':await exportPackage(currentItem(),b);break
@@ -481,6 +485,35 @@ export async function creative(root,{project,account,showProject},composer,selec
    }finally{fieldset.disabled=false}
   }
  }
+ async function refreshJobs(manual=false){
+  if(!root.isConnected||(!manual&&document.hidden))return
+  const before=state
+  try{
+   const fresh=await read()
+   if(!root.isConnected||state!==before)return
+   if(!manual&&JSON.stringify(fresh.items)===JSON.stringify(state.items))return
+   state=fresh
+   const latest=state.items[0]
+   if(latest?.status==='complete'&&!prompt.value.trim()&&!attach&&
+      (latest.id!==before.items[0]?.id||before.items[0]?.status==='running')){
+    current=latest.id
+    playhead=latest.playhead||0
+    if(latest.workflowId)kind='auto'
+   }
+   redraw();schedule()
+   if(manual)toast('Sources and versions refreshed')
+  }catch(err){if(root.isConnected)toast(err.message)}
+ }
+ const wake=()=>{if(!active())void refreshJobs()}
+ const unsubscribe=window.runtime?.EventsOn?.('harness:creative-started',id=>{if(id===projectId)void refreshJobs()})
+ window.addEventListener('focus',wake)
+ document.addEventListener('visibilitychange',wake)
  redraw();schedule()
- return ()=>{clearTimeout(timer);for(const player of $$('video,audio',root))player.pause()}
+ return ()=>{
+  unsubscribe?.()
+  window.removeEventListener('focus',wake)
+  document.removeEventListener('visibilitychange',wake)
+  clearTimeout(timer)
+  for(const player of $$('video,audio',root))player.pause()
+ }
 }

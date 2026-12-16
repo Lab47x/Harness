@@ -27,6 +27,9 @@ func launchDesktop(d *desktop, h http.Handler) error {
 		OnStartup: func(ctx context.Context) {
 			d.mu.Lock()
 			d.ctx = ctx
+			d.onScheduledCreative = func(id string) {
+				runtime.EventsEmit(ctx, "harness:creative-started", id)
+			}
 			d.mu.Unlock()
 			if d.verify {
 				runtime.EventsOnce(ctx, "harness:ready", func(details ...interface{}) {

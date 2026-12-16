@@ -27,6 +27,8 @@ import (
 var ui embed.FS
 
 type App struct {
+	onScheduledCreative func(string)
+
 	dir     string
 	engine  engineState
 	reviews reviewCoordinator
@@ -194,6 +196,8 @@ func (a *App) projectsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 type desktop struct {
+	onScheduledCreative func(string)
+
 	root       string
 	mu         sync.RWMutex
 	user       *App
@@ -206,7 +210,7 @@ type desktop struct {
 }
 
 func (d *desktop) activate() error {
-	a := &App{dir: d.root}
+	a := &App{dir: d.root, onScheduledCreative: d.onScheduledCreative}
 	if err := os.MkdirAll(a.dir, 0700); err != nil {
 		return err
 	}

@@ -136,6 +136,8 @@ type schedule struct {
 	Enabled    bool           `json:"enabled"`
 	History    []string       `json:"history"`
 	YouTube    *youtubeTarget `json:"youtube,omitempty"`
+	WaitingID  string         `json:"waitingId,omitempty"`
+	Consumed   bool           `json:"consumed,omitempty"`
 }
 
 func (s *schedule) advance(now time.Time) {
@@ -153,9 +155,14 @@ func (s *schedule) advance(now time.Time) {
 		}
 	default:
 		s.Enabled = false
+		s.Consumed = s.YouTube != nil
 	}
 	s.Next = t
 }
+func (s *schedule) record(now time.Time, status string) {
+	s.History = append([]string{now.Format("02 Jan 15:04") + " · " + status}, s.History[:min(len(s.History), 19)]...)
+}
+
 func (a *App) scheduleLoop(ctx context.Context) {
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
@@ -174,9 +181,16 @@ func (a *App) runDue(now time.Time) {
 	var queue []schedule
 	if a.load("schedules", &jobs) == nil {
 		for i, s := range jobs {
-			if s.Enabled && !s.Next.After(now) {
+			if s.Enabled && !s.Consumed && s.WaitingID == "" && !s.Next.After(now) {
+				if s.YouTube != nil {
+					// Reserve a single occurrence. Only this tick can try it
+					// automatically, even after sleep or an app restart.
+					jobs[i].WaitingID = uid()
+					s.WaitingID = jobs[i].WaitingID
+				} else {
+					jobs[i].advance(now)
+				}
 				queue = append(queue, s)
-				jobs[i].advance(now)
 			}
 		}
 		if len(queue) > 0 && a.save("schedules", jobs) != nil {
@@ -188,6 +202,15 @@ func (a *App) runDue(now time.Time) {
 		if a.ctx != nil && a.ctx.Err() != nil {
 			return
 		}
+		if s.YouTube != nil {
+			a.state.Lock()
+			var jobs []schedule
+			if a.load("schedules", &jobs) == nil {
+				_ = a.resolveUploadLocked(jobs, s.ID, s.WaitingID, "due", "", now)
+			}
+			a.state.Unlock()
+			continue
+		}
 		p, e := a.project(s.ProjectID)
 		status := "Started"
 		if e == nil {
@@ -195,8 +218,6 @@ func (a *App) runDue(now time.Time) {
 				status = "Skipped overlapping run"
 			} else if s.WorkflowID != "" {
 				e = a.runWorkflow(p, mediaAction{WorkflowID: s.WorkflowID, YouTube: s.YouTube, scheduled: true})
-			} else if p.Kind == "creative" && s.YouTube != nil {
-				e = a.submitMedia(p, mediaAction{ProjectID: p.ID, Prompt: s.Prompt, Kind: "video", YouTube: s.YouTube, scheduled: true})
 			} else if p.Kind == "creative" {
 				e = a.startMedia(s.ProjectID, s.Prompt)
 			} else {
@@ -205,12 +226,15 @@ func (a *App) runDue(now time.Time) {
 		}
 		if e != nil {
 			status = "Paused · " + modelRedact(e.Error())
+		} else if status == "Started" && p.Kind == "creative" && a.onScheduledCreative != nil {
+			a.onScheduledCreative(p.ID)
 		}
 		a.state.Lock()
+		var jobs []schedule
 		if a.load("schedules", &jobs) == nil {
 			for i, j := range jobs {
 				if j.ID == s.ID {
-					jobs[i].History = append([]string{now.Format("02 Jan 15:04") + " · " + status}, j.History[:min(len(j.History), 19)]...)
+					jobs[i].record(now, status)
 				}
 			}
 			_ = a.save("schedules", jobs)
@@ -218,6 +242,68 @@ func (a *App) runDue(now time.Time) {
 		a.state.Unlock()
 	}
 }
+
+// The caller holds a.state. Use only the saved project, channel, disclosures
+// and workflow. The waiting ID identifies an occurrence, never a Studio grant.
+func (a *App) resolveUploadLocked(jobs []schedule, id, waiting, action, grant string, now time.Time) error {
+	i := slices.IndexFunc(jobs, func(j schedule) bool { return j.ID == id })
+	if i < 0 || waiting == "" || jobs[i].WaitingID != waiting || jobs[i].YouTube == nil || jobs[i].Consumed || !jobs[i].Enabled {
+		return errors.New("this upload is no longer waiting. Refresh Automations")
+	}
+	s := &jobs[i]
+	auto := action == "due"
+	if action == "skip-upload" || auto && a.runActive(s.ProjectID) {
+		s.WaitingID = ""
+		s.advance(now)
+		if auto {
+			s.record(now, "Skipped overlapping run")
+		} else {
+			s.record(now, "Skipped pending upload")
+		}
+		return a.save("schedules", jobs)
+	}
+	if !auto && a.runActive(s.ProjectID) {
+		return errors.New("wait for the active project task to finish before resuming")
+	}
+	p, err := a.project(s.ProjectID)
+	if err == nil {
+		_, err = a.approvedStudio(p, s.YouTube, grant, auto)
+	}
+	if err != nil {
+		if auto {
+			s.record(now, "Waiting for approval · "+modelRedact(err.Error()))
+			return a.save("schedules", jobs)
+		}
+		return err
+	}
+	// Consume before launching. A crash after this save must never replay a
+	// possibly staged upload. Advance past all missed repeats in one step.
+	before := *s
+	s.WaitingID = ""
+	s.advance(now)
+	s.record(now, "Started · YouTube Unlisted")
+	if err = a.save("schedules", jobs); err != nil {
+		return err
+	}
+	q := mediaAction{ProjectID: p.ID, WorkflowID: s.WorkflowID, Prompt: s.Prompt, Kind: "video", YouTube: s.YouTube, StudioGrant: grant, Fresh: true, scheduled: auto}
+	if s.WorkflowID != "" {
+		err = a.runWorkflow(p, q)
+	} else {
+		err = a.submitMedia(p, q)
+	}
+	if err == nil {
+		if a.onScheduledCreative != nil {
+			a.onScheduledCreative(p.ID)
+		}
+		return nil
+	}
+	// Only synchronous refusals get here, before a media job exists.
+	// Asynchronous failures and uncertain deliveries stay with the version.
+	*s = before
+	s.record(now, "Could not start · "+modelRedact(err.Error()))
+	return errors.Join(err, a.save("schedules", jobs))
+}
+
 func (a *App) registerWorkspace(m *http.ServeMux) {
 	m.HandleFunc("/api/memory", func(w http.ResponseWriter, r *http.Request) {
 		p, e := a.project(r.URL.Query().Get("project"))
@@ -260,11 +346,22 @@ func (a *App) registerWorkspace(m *http.ServeMux) {
 				fail(w, e)
 				return
 			}
+			if x.Action == "resume-upload" || x.Action == "skip-upload" {
+				if err := a.resolveUploadLocked(all, x.ID, x.WaitingID, x.Action, x.StudioGrant, time.Now()); err != nil {
+					fail(w, err)
+					return
+				}
+				jsonOut(w, all)
+				return
+			}
 			if x.ID != "" {
 				for i, s := range all {
 					if s.ID == x.ID {
 						if x.Action == "remove" {
 							all = append(all[:i], all[i+1:]...)
+						} else if s.WaitingID != "" || s.Consumed {
+							fail(w, errors.New("this upload cannot be toggled. Refresh Automations"))
+							return
 						} else {
 							all[i].Enabled = !s.Enabled
 						}
@@ -298,6 +395,8 @@ func (a *App) registerWorkspace(m *http.ServeMux) {
 				}
 				x.ID = uid()
 				x.Enabled = true
+				x.WaitingID = ""
+				x.Consumed = false
 				x.History = nil
 				all = append(all, x.schedule)
 			}
