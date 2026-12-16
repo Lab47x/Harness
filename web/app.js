@@ -91,7 +91,7 @@ function chooser(){
 }
 function settings(){
  const m=modal('Settings',`<div class="settings-list">${[['models','cpu','Models & providers'],['voice','audio-lines','Dictation'],['memory','brain','Project memory'],['edit','folder','Project settings'],['logins','key-round','Password manager']].map(([k,i,label])=>`<button class="listrow" data-set="${k}">${icon(i)}${label}${icon('chevron-right',15)}</button>`).join('')}</div>
- ${account.native?`<label class="checkrow"><input type="checkbox" id="background" ${account.background?'checked':''}> Keep schedules running when the window closes</label><p class="hint">Reopen Harness to show the window. Turn this off before closing to quit completely.</p>`:''}<p class="hint">Harness · Desktop 0.1.0-beta.1</p>`)
+ ${account.native?`<label class="checkrow"><input type="checkbox" id="background" ${account.background?'checked':''}> Keep schedules running when the window closes</label><p class="hint">Reopen Harness to show the window. Turn this off before closing to quit completely.</p>`:''}<p class="hint">Harness · Desktop 0.1.0-beta.2</p>`)
  for(const b of $$('[data-set]',m))b.onclick=()=>{closeModal();action(b.dataset.set)}
  if($('#background'))$('#background').onchange=async e=>{account=await api('/api/session',{action:'background',background:e.target.checked})}
 }
