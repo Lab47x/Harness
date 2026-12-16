@@ -11,8 +11,7 @@ if (mode !== '--write' && mode !== '--check') throw Error('Use npm run generate 
 // Remove a filename here when moving its implementation to src/<target>/.
 const legacy = {
   web: new Set([
-    'app.js', 'creative.js', 'image-settings.js', 'reviews.js', 'social.js', 'source-analysis.js',
-    'voice.js', 'workflows.js'
+    'app.js', 'reviews.js', 'voice.js'
   ]),
   extension: new Set<string>()
 }

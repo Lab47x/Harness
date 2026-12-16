@@ -22,7 +22,7 @@ try{
   if(u.origin!=='https://schedule.invalid')throw Error('unexpected request')
   if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><main></main><dialog id="modal"></dialog><div id="toast"></div>'})
   if(u.pathname.match(/^\/[a-z-]+\.js$/))return route.fulfill({contentType:'text/javascript',body:await readFile('web'+u.pathname)})
-  if(u.pathname==='/api/media')return route.fulfill({json:{items,sources:[],ffmpeg:true}})
+  if(u.pathname==='/api/media')return route.fulfill({json:{projectId:project.id,imageLocalOnly:true,items,sources:[],ffmpeg:true}})
   if(u.pathname==='/api/schedules'){
    if(req.method()==='POST'){
     posts.push(req.postDataJSON())

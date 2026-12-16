@@ -2,6 +2,19 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {api, openSession, setBackground} from '#web/transport'
 import {providerSettings} from '#web/provider-settings'
+import {mediaClient} from '#web/media-contract'
+
+test('Creative reads and updates require the requested project and an explicit image policy', async t => {
+  const items = {sources: [], items: []}
+  const valid = {...items, projectId: 'film', imageLocalOnly: true}
+  const replies = [{...items, imageLocalOnly: true}, {...valid, projectId: 'other'}, {...items, projectId: 'film'}, valid]
+  t.mock.method(globalThis, 'fetch', async () => Response.json(replies.shift()))
+  const media = mediaClient('film')
+  await assert.rejects(media.read(), /Unexpected Creative project/)
+  await assert.rejects(media.post({action: 'import', sourceIds: []}), /Unexpected Creative project/)
+  await assert.rejects(media.read(), /Unexpected Creative response/)
+  assert.equal((await media.read()).imageLocalOnly, true)
+})
 
 test('loading partial provider settings keeps unassigned model roles disabled', async t => {
   const base = {

@@ -11,7 +11,7 @@ const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
  const context=await browser.newContext({serviceWorkers:'block'})
  const page=await context.newPage(),errors: string[]=[],requests: unknown[]=[],scans: unknown[]=[]
- const state={sources:[{id:'voice',name:'interview.ogg',kind:'audio',url:'/sample'}],items:[]}
+ const state={projectId:'film',imageLocalOnly:true,sources:[{id:'voice',name:'interview.ogg',kind:'audio',url:'/sample'}],items:[]}
  page.on('pageerror',e=>errors.push(e.message))
  page.setDefaultTimeout(4000)
  await context.route('**/*',async route=>{
