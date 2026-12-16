@@ -6,26 +6,29 @@ import {mkdtemp,writeFile,mkdir} from 'node:fs/promises'
 import {execFileSync,spawn} from 'node:child_process'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
+import {record, stringField} from './fixture-data.mts'
 const output=await mkdtemp(path.join(os.tmpdir(),'harness-check-'))
 const binary=path.join(output,process.platform==='win32'?'harness.exe':'harness')
 execFileSync('go',['build','-o',binary,'.'],{stdio:'inherit'})
 const repo=path.join(output,'atlas')
 await mkdir(repo)
 await writeFile(path.join(repo,'README.md'),'# Atlas\n')
-const git=(...args)=>execFileSync('git',args,{cwd:repo,env:{...process.env,HOME:output,USERPROFILE:output,GIT_CONFIG_NOSYSTEM:'1'}})
+const git=(...args: string[])=>execFileSync('git',args,{cwd:repo,env:{...process.env,HOME:output,USERPROFILE:output,GIT_CONFIG_NOSYSTEM:'1'}})
 git('init','-q')
 git('add','README.md')
 git('-c','user.name=Harness Test','-c','user.email=test@example.invalid','commit','-q','-m','First revision')
 const browser=await chromium.launch({channel:'chrome',headless:true})
 const page=await browser.newPage({viewport:{width:1340,height:846}})
-const errors=[]
+const errors: string[]=[]
 page.setDefaultTimeout(4500)
 page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
 page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
 const model=createServer(async(req,res)=>{
  let body=''
  for await (const b of req)body+=b
- const prompt=JSON.parse(body).messages[0].content
+ const messages=record(JSON.parse(body)).messages
+ assert(Array.isArray(messages))
+ const prompt=stringField(record(messages[0]).content)
  const result=prompt.startsWith('You are a creative producer')
   ?{kind:'text',title:'A day in the mountains',answer:'Outline for an original film.',description:'A short walk above the clouds.',tags:['film'],drafts:{instagram:'New mountain film',linkedin:'Lessons from filming in the mountains'}}
   :prompt.startsWith('Research the supplied material')
@@ -38,18 +41,21 @@ const model=createServer(async(req,res)=>{
 })
 model.listen(0,'127.0.0.1')
 await once(model,'listening')
+const address=model.address()
+assert(address && typeof address==='object')
+const port=address.port
 const app=spawn(binary,['-web','0','-data',path.join(output,'test-data')],{env:{...process.env,HOME:output,USERPROFILE:output},stdio:['ignore','pipe','inherit']})
-const host=await new Promise((resolve,reject)=>{
+const host=await new Promise<string>((resolve,reject)=>{
  app.once('exit',()=>reject(Error('Test app did not start')))
- app.stdout.once('data',b=>resolve(String(b).trim().split(' ').at(-1)))
+ app.stdout.once('data',b=>resolve(String(b).trim().split(' ').at(-1) ?? ''))
 })
 assert.equal(new URL(host).hostname,'127.0.0.1')
 console.log('Screenshots',output)
-const shot=async n=>{await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:path.join(output,n+'.png')})}
-const click=async selector=>page.locator(selector).first().click()
-const doIt=name=>click('[data-do="'+name+'"]')
+const shot=async (n: string)=>{await page.evaluate(()=>document.fonts.ready);await page.screenshot({path:path.join(output,n+'.png')})}
+const click=async (selector: string)=>page.locator(selector).first().click()
+const doIt=(name: string)=>click('[data-do="'+name+'"]')
 const close=()=>page.keyboard.press('Escape')
-const create=async (name,folder='')=>{
+const create=async (name: string,folder='')=>{
  await doIt('project')
  await page.fill('dialog input[name=name]',name)
  if(folder)await page.fill('dialog [name=paths]',folder)
@@ -65,7 +71,7 @@ async function localProvider(){
  await page.check('#local')
  await page.check('input[aria-label="Enable Local server"]')
  const local=page.locator('.model-card').filter({hasText:'Local server'})
- await local.locator('input[name=url]').fill('http://127.0.0.1:'+model.address().port+'/v1')
+ await local.locator('input[name=url]').fill('http://127.0.0.1:'+port+'/v1')
  for(const el of await local.locator('[data-model]').all())await el.fill('test-only')
  await click('[data-do=apply]')
  await page.waitForSelector('#prompt')
@@ -95,10 +101,14 @@ try{
  await close()
  // Simulate a saved project whose only configured role is the worker.
  await page.route(new URL('/api/providers',host).href,route=>{
-  const settings=route.request().postDataJSON()
-  for(const provider of settings.providers)if(provider.kind==='local'){
-   delete provider.roles.orchestrator
-   delete provider.roles.reviewer
+  const settings=record(route.request().postDataJSON())
+  assert(Array.isArray(settings.providers))
+  for(const item of settings.providers){
+   const provider=record(item)
+   if(provider.kind!=='local')continue
+   const roles=record(provider.roles)
+   delete roles.orchestrator
+   delete roles.reviewer
   }
   return route.continue({postData:JSON.stringify(settings)})
  },{times:1})

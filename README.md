@@ -71,7 +71,7 @@ For example, [Dictation cleanup](src/web/voice-text.ts) produces `web/voice-text
 
 The [desktop transport](src/web/transport.ts) keeps the session token private to requests. The [Studio grant decoder](src/web/studio-grant.ts) checks Project browser status. Run `npm run test:modules` for the desktop and extension tests, and `go test -run TestStudioGrantHTTPStatus .` for the matching Go handler. The Node tests use `#web/` imports to check TypeScript source types and execute the generated JavaScript.
 
-Edit the [paired tab popup](src/extension/pair.ts) under `src/extension/`. The packaged `extension/pair.js` runs as a classic script. Keep Chrome types scoped to the extension and keep the worker and injected functions independent of desktop code. Run `node --test tools/extension-test.mjs` for the synthetic tab and permission checks.
+Edit the [paired tab popup](src/extension/pair.ts) under `src/extension/`. The packaged `extension/pair.js` runs as a classic script. Keep Chrome types scoped to the extension and keep the worker and injected functions independent of desktop code. Run `node --test tools/extension-test.mts` for the synthetic tab and permission checks.
 
 Run the main checks with the following commands.
 

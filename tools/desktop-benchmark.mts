@@ -1,4 +1,4 @@
-// node tools/desktop-benchmark.mjs [--web] [--runs=3] [--seconds=22]
+// node tools/desktop-benchmark.mts [--web] [--runs=3] [--seconds=22]
 // Isolated performance probe. The native mode extends the existing verify-ui
 // test hook in a temporary build. No executable in a release is modified.
 import assert from 'node:assert/strict'
@@ -10,6 +10,18 @@ import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {setTimeout as delay} from 'node:timers/promises'
 import {parseArgs} from 'node:util'
+import type {APIResponse, Browser, CDPSession, Page} from 'playwright-core'
+import {required} from './fixture-data.mts'
+
+type Counter = {id: number, cpu: number, rss: number}
+type Sample = {time: number, counters: Counter[]}
+type Measurement = {
+ profile: 'empty' | 'populated'
+ composerReadyMs: number
+ host: ReturnType<typeof summarize>
+ chrome?: ReturnType<typeof summarize>
+ rejectedInvalidRequests?: number
+}
 
 const {values}=parseArgs({options:{web:{type:'boolean'},seconds:{type:'string',default:'22'},runs:{type:'string',default:'3'}}})
 const native=!values.web,runs=Number(values.runs),seconds=Number(values.seconds)
@@ -21,14 +33,15 @@ await mkdir(baseDir,{recursive:true})
 const root=await mkdtemp(join(baseDir,'harness-benchmark-'))
 const bundle=join(root,'Harness.app')
 const binary=mac&&native?join(bundle,'Contents','MacOS','Harness'):join(root,win?'probe.exe':'probe')
-const text=(exe,args)=>execFileSync(exe,args,{encoding:'utf8',timeout:10000}).trim()
+const text=(exe: string,args: string[])=>execFileSync(exe,args,{encoding:'utf8',timeout:10000}).trim()
 const path=process.cwd()
-const launchEnv=dir=>{
- const env={HOME:dir,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,
+const launchEnv=(dir: string)=>{
+ const env: Record<string,string>={HOME:dir,USERPROFILE:dir,APPDATA:dir,LOCALAPPDATA:dir,
    XDG_CONFIG_HOME:dir,XDG_DATA_HOME:dir,XDG_CACHE_HOME:dir,WEBVIEW2_USER_DATA_FOLDER:join(dir,'webview'),
    TMP:dir,TEMP:dir,TMPDIR:mac&&native?tmpdir():dir}
  for(const key of ['PATH','SystemRoot','WINDIR','LANG','LC_ALL','DISPLAY','XAUTHORITY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','WEBKIT_DISABLE_DMABUF_RENDERER','LIBGL_ALWAYS_SOFTWARE']){
-  if(process.env[key])env[key]=process.env[key]
+  const value=process.env[key]
+  if(value)env[key]=value
  }
  return env
 }
@@ -39,7 +52,7 @@ async function build(){
  if(native){
   // Drive the production webview via its verification path. Point only the
   // probe at our synthetic data and delay its normal exit until sampled.
-  const Replace={}
+  const Replace: Record<string,string>={}
   for(const name of ['main.go','desktop.go']){
    const src=await readFile(join(path,name),'utf8')
    let probe
@@ -77,9 +90,9 @@ async function build(){
  if(mac&&native)execFileSync('codesign',['--force','--sign','-',bundle])
 }
 
-async function seed(dir){
- const save=(name,value)=>writeFile(join(dir,name+'.json'),JSON.stringify(value),{mode:0o600})
- const list=(n,fn)=>Array.from({length:n},(_,i)=>fn(i))
+async function seed(dir: string){
+ const save=(name: string,value: unknown)=>writeFile(join(dir,name+'.json'),JSON.stringify(value),{mode:0o600})
+ const list=<T,>(n: number,fn: (i: number)=>T)=>Array.from({length:n},(_,i)=>fn(i))
  const createdAt='2026-01-01T12:00:00Z'
  const projects=list(24,i=>({id:'bench'+i,name:'Synthetic project '+i,kind:i<16?'coding':'creative',repos:[],sources:[],skills:[]}))
  await save('projects',projects)
@@ -97,26 +110,28 @@ async function seed(dir){
   })))
  }
  await save('reviews',{policies:{},grants:{},items:list(120,i=>({
-  id:'review'+i,project:projects[i%16].id,version:'revision'+i,title:'Sample change '+i,state:'Closed',created:createdAt,
+  id:'review'+i,project:required(projects[i%16]).id,version:'revision'+i,title:'Sample change '+i,state:'Closed',created:createdAt,
   diff:'- old line\n+ new line\n'.repeat(500),checks:[],findings:[]
  }))})
 }
 
 // Restrict sampling to the exact process IDs from the child or disposable
 // browser. Never collect process names, command lines or unrelated processes.
-async function counters(ids){
+async function counters(ids: number[]): Promise<Counter[]>{
  assert(ids.length&&ids.every(n=>Number.isSafeInteger(n)&&n>0))
  if(win){
   const output=text('powershell.exe',['-NoProfile','-NonInteractive','-Command',
    'Get-Process -Id '+ids.join(',')+' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $($_.TotalProcessorTime.Ticks) $($_.WorkingSet64)" }'])
   return output.split(/\r?\n/).map(row=>{
    const [id,ticks,rss]=row.split(' ').map(Number)
+   assert(id!==undefined && ticks!==undefined && rss!==undefined,'Invalid process counters')
    return {id,cpu:ticks/1e7,rss}
   })
  }
  if(mac){
   return text('ps',['-p',ids.join(','),'-o','pid=','-o','time=','-o','rss=']).split('\n').map(row=>{
    const [id,time,kb]=row.trim().split(/\s+/)
+   assert(id && time && kb,'Invalid process counters')
    return {id:Number(id),cpu:time.split(':').reduce((s,x)=>s*60+Number(x),0),rss:Number(kb)*1024}
   })
  }
@@ -125,30 +140,34 @@ async function counters(ids){
   const stat=await readFile('/proc/'+id+'/stat','utf8')
   const fields=stat.slice(stat.lastIndexOf(')')+2).split(' ')
   const status=await readFile('/proc/'+id+'/status','utf8')
-  return {id,cpu:(Number(fields[11])+Number(fields[12]))/ticks,rss:Number(status.match(/^VmRSS:\s+(\d+)/m)[1])*1024}
+  return {id,cpu:(Number(fields[11])+Number(fields[12]))/ticks,rss:Number(required(status.match(/^VmRSS:\s+(\d+)/m))[1])*1024}
  }))
 }
 
-const round=n=>Math.round(n*100)/100
-function summarize(samples,ids){
+const round=(n: number)=>Math.round(n*100)/100
+function summarize(samples: Sample[],ids: (id: number)=>boolean){
  const rows=samples.map(s=>s.counters.filter(p=>ids(p.id)))
- const elapsed=(samples.at(-1).time-samples[0].time)/1000
+ const elapsed=(required(samples.at(-1)).time-required(samples[0]).time)/1000
  const rss=rows.map(set=>set.reduce((sum,p)=>sum+p.rss/1048576,0))
- const stable=rows[0].filter(p=>rows.every(group=>group.some(x=>x.id===p.id)))
+ const stable=required(rows[0]).filter(p=>rows.every(group=>group.some(x=>x.id===p.id)))
  assert(stable.length,'No stable process IDs for sampling')
- const cpu=stable.reduce((sum,p)=>sum+rows.at(-1).find(x=>x.id===p.id).cpu-p.cpu,0)
+ const last=required(rows.at(-1))
+ const cpu=stable.reduce((sum,p)=>sum+required(last.find(x=>x.id===p.id)).cpu-p.cpu,0)
  assert(Number.isFinite(cpu)&&cpu>=0&&rss.every(n=>Number.isFinite(n)&&n>0),'Invalid OS counters')
  return {idleSeconds:round(elapsed),stableProcesses:stable.length,meanRssMiB:round(rss.reduce((a,b)=>a+b)/rss.length),peakSampleMiB:round(Math.max(...rss)),cpuPercentOfOneCore:round(100*cpu/elapsed)}
 }
 
-async function measure(populated){
+async function measure(populated: boolean): Promise<Measurement>{
  const dir=await mkdtemp(join(root,'run-'))
  const data=join(dir,'workspace')
  await mkdir(data)
  if(populated)await seed(data)
  const env=launchEnv(dir)
- let browser,cdp,page,host
- const errors=[]
+ let browser: Browser | undefined
+ let cdp: CDPSession | undefined
+ let page: Page | undefined
+ let host: string | undefined
+ const errors: string[]=[]
  if(!native){
   const {chromium}=await import('playwright-core')
   browser=await chromium.launch({channel:'chrome',headless:true,env})
@@ -159,7 +178,7 @@ async function measure(populated){
  let sampled=false
  const timer=setTimeout(()=>app.kill(),160000)
  try{
-  const ready=await new Promise((resolve,reject)=>{
+  const ready=await new Promise<string>((resolve,reject)=>{
    const timeout=setTimeout(()=>reject(Error('Startup timeout')),20000)
    const lines=createInterface({input:app.stdout})
    lines.on('line',line=>{
@@ -179,6 +198,7 @@ async function measure(populated){
   }else{
    host=ready.slice('Harness at '.length)
    assert.match(host,/^http:\/\/127\.0\.0\.1:\d+$/)
+   assert(browser)
    cdp=await browser.newBrowserCDPSession()
    const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:832}})
    await context.route('**/*',route=>{
@@ -196,7 +216,8 @@ async function measure(populated){
    assert.equal(await page.locator('.run-body [data-act=steer]').count(),populated?3:0)
   }
   await delay(1500)
-  const samples=[],baseline=performance.now()
+  assert(app.pid)
+  const samples: Sample[]=[],baseline=performance.now()
   for(const offset of [0,seconds*500,seconds*1000]){
    await delay(Math.max(0,baseline+offset-performance.now()))
    const ids=[app.pid]
@@ -208,16 +229,17 @@ async function measure(populated){
    const values=await counters([...new Set(ids)])
    samples.push({time:(begin+performance.now())/2,counters:values})
   }
-  const result={profile:populated?'populated':'empty',composerReadyMs:round(composerReadyMs),host:summarize(samples,id=>id===app.pid)}
+  const result: Measurement={profile:populated?'populated':'empty',composerReadyMs:round(composerReadyMs),host:summarize(samples,id=>id===app.pid)}
   if(!native){
+   assert(page && host)
    result.chrome=summarize(samples,id=>id!==app.pid)
    const request=page.context().request
    for(const [endpoint,headers,status] of [
     ['projects',{},403],
     ['projects',{'X-Harness':'1','X-Session':'wrong'},401],
     ['session',{'X-Harness':'1',Origin:'https://example.invalid'},403]
-   ]){
-    const response=await request.get(host+'/api/'+endpoint,{headers,maxRedirects:0})
+   ] as const){
+    const response: APIResponse=await request.get(host+'/api/'+endpoint,{headers,maxRedirects:0})
     assert.equal(response.status(),status,'Expected denied read')
    }
    const invalid=await request.post(host+'/api/session',{headers:{'X-Harness':'1','X-Session':'wrong'},data:{background:true},maxRedirects:0})
@@ -240,7 +262,7 @@ async function measure(populated){
 
 try{
  await build()
- const measurements=[]
+ const measurements: Measurement[]=[]
  for(let i=0;i<runs;i++){
   for(const populated of (i%2?[true,false]:[false,true])){
    const result=await measure(populated)
@@ -248,10 +270,10 @@ try{
    console.error(result.profile+' · '+result.composerReadyMs+' ms · '+result.host.meanRssMiB+' MiB host')
   }
  }
- const medians={}
+ const medians: Record<string,number>={}
  for(const profile of ['empty','populated']){
   const sorted=measurements.filter(s=>s.profile===profile).map(s=>s.composerReadyMs).sort((a,b)=>a-b)
-  medians[profile]=round((sorted[Math.floor((runs-1)/2)]+sorted[Math.floor(runs/2)])/2)
+  medians[profile]=round((required(sorted[Math.floor((runs-1)/2)])+required(sorted[Math.floor(runs/2)]))/2)
  }
  console.log(JSON.stringify({os:process.platform,release:release(),arch:process.arch,mode:native?'native':'development web with disposable Chrome',runs,medianComposerReadyMs:medians,measurements},null,2))
 }finally{await rm(root,{recursive:true,force:true,maxRetries:3})}

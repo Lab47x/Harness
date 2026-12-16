@@ -57,7 +57,7 @@ expect All done
 4. Optionally enable local screenshot recording. Save the rules and start a fresh review of a committed branch. The page and assets come from the reviewed commit, with a 4 MiB limit per served file. A failed step or unavailable runtime keeps the local review blocked. Expand **Browser journey** to inspect the last successful step.
 5. In **Overview**, choose **Replay** to inspect the initial page and a frame after each completed step. Advance manually or press **Play**. These JPEG frames stay in the local app data directory, outside model requests and host comments. They can include sensitive text even with form masking. **Delete recording** removes the images and retains the test result. Starting a fresh review of the same change replaces the recording. A replay is a sequence of checkpoints, so brief transitions between them can be missed.
 
-The included fixture runs with `node tools/review-journey-test.mjs` in disposable Chrome. To test the complete Docker path, set `HARNESS_TEST_REVIEW_IMAGE` to your approved local image name and run `go test -count=1 -run '^TestReviewBrowserContainer$' .`.
+The included fixture runs with `node tools/review-journey-test.mts` in disposable Chrome. To test the complete Docker path, set `HARNESS_TEST_REVIEW_IMAGE` to your approved local image name and run `go test -count=1 -run '^TestReviewBrowserContainer$' .`.
 
 ## Connect a Git host
 

@@ -60,7 +60,7 @@ Local recognition pipes the audio to a short-lived `whisper-cli` process. Cloud 
 
 The app blocks dictation on private screens and in recognised secret, sign-in and payment fields. It cancels recording on focus loss, app hiding, microphone loss or a prolonged UI timer pause. Native screen-lock notification coverage is incomplete. Avoid speaking sensitive information even in ordinary text fields.
 
-Check the current playhead or review target before sending. Run `go test -run TestVoice ./...` for synthetic audio, local-only checks, executable pinning, provider budgets and download integrity. Run `node tools/voice-test.mts` for text cleanup and `node tools/voice-ui-test.mjs` for synthetic dictation in Chrome. Microphone quality, native picker behaviour, OS shortcut conflicts and real-model accuracy need separate device tests.
+Check the current playhead or review target before sending. Run `go test -run TestVoice ./...` for synthetic audio, local-only checks, executable pinning, provider budgets and download integrity. Run `node tools/voice-test.mts` for text cleanup and `node tools/voice-ui-test.mts` for synthetic dictation in Chrome. Microphone quality, native picker behaviour, OS shortcut conflicts and real-model accuracy need separate device tests.
 
 ## Original design goals
 

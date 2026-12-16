@@ -1,33 +1,68 @@
-// Run with node tools/extension-test.mjs. No browser, network, account or npm
+// Run with node tools/extension-test.mts. No browser, network, account or npm
 // install is needed. The worker and each injected function use separate VMs.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import vm from 'node:vm'
+import {record, required, stringField} from './fixture-data.mts'
 
-const read = name => readFileSync(new URL('../extension/' + name, import.meta.url), 'utf8')
-const manifest = JSON.parse(read('manifest.json'))
+// The VM crosses a serialization boundary. Unknown fields are intentional in
+// messages which exercise malformed input and unsupported operations.
+type Message = Record<string, unknown>
+type Step = (...args: unknown[]) => Promise<unknown>
+interface FixturePage {
+  text: string
+  active: boolean
+  location: URL
+  password: boolean
+  documentId: string
+  dashboard?: boolean
+  readerStep?: Step
+  step?: Step
+  override?: Message
+}
+type TextNode = {nodeType: number, text: string}
+type Fixture = ReturnType<typeof fixture>
+type Listeners = {
+  message: (message: Message, sender: {id:string, url:string}, reply: (value: unknown)=>void) => unknown
+  update: (id: number, changes: Message) => void
+  remove: (id: number) => void
+  replace: (next: number, previous: number) => void
+}
+type Script = {
+  target: {tabId: number, documentIds?: string[]}
+  func: {name:string, toString(): string}
+  args?: unknown[]
+  world: string
+}
+type Injection = {id:number, doc:string | undefined, mode:string, name:string, args:unknown[]}
+const unregistered = (): never => assert.fail('Fixture callback not registered')
+
+const read = (name: string) => readFileSync(new URL('../extension/' + name, import.meta.url), 'utf8')
+const manifest = record(JSON.parse(read('manifest.json')))
+const workerName = stringField(record(manifest.background).service_worker)
+const popupName = stringField(record(manifest.action).default_popup)
 const code = '45291.' + 'A'.repeat(52)
 const tabId = 7
 
 function fixture(url='http://localhost:3000/preview') {
   const location = new URL(url)
-  const page = {text:'Demo heading', active:true, location, password:false, documentId:'document-1'}
+  const page: FixturePage = {text:'Demo heading', active:true, location, password:false, documentId:'document-1'}
   const window = {
     isSecureContext:location.protocol==='https:',
     scrollY:0,
-    scrollBy({top}) { this.scrollY = Math.max(0, this.scrollY + top) },
+    get top(): object { return this },
+    scrollBy({top}: {top:number}) { this.scrollY = Math.max(0, this.scrollY + top) },
     getSelection:() => ({rangeCount:1, isCollapsed:false, getRangeAt:() => ({intersectsNode:() => true})})
   }
-  window.top = window
   const document = {
     hidden:false, body:{matches:() => false},
     documentElement:{scrollWidth:1200, clientWidth:1000, scrollHeight:2700},
-    querySelector:selector => page.password && selector.includes('input[type=password]') ? {} : null,
-    querySelectorAll:selector => {
+    querySelector:(selector: string) => page.password && selector.includes('input[type=password]') ? {} : null,
+    querySelectorAll:(selector: string) => {
       if (page.dashboard && selector.includes('ytcp-navigation-drawer a[')) return [{
         isConnected:true,closest:()=>null,getClientRects:()=>[{}],getBoundingClientRect:()=>({height:30}),
-        getAttribute:name=>name==='href'?location.pathname+'/videos':null
+        getAttribute:(name: string)=>name==='href'?location.pathname+'/videos':null
       }]
       if (selector.split(',').includes('#create-icon') && page.dashboard) return [{
         id:'create-icon',innerText:'Create',isConnected:true,closest:()=>null,
@@ -35,7 +70,7 @@ function fixture(url='http://localhost:3000/preview') {
       }]
       return selector === 'h1' ? [{}] : []
     },
-    createTreeWalker(body, flags, filter) {
+    createTreeWalker(_body: unknown, _flags: number, filter: {acceptNode(node: TextNode): number}) {
       const nodes = [{nodeType:3, text:page.text}]
       return {nextNode() {
         const node = nodes.pop()
@@ -43,18 +78,19 @@ function fixture(url='http://localhost:3000/preview') {
       }}
     },
     createRange() {
+      let selected: TextNode | undefined
       return {
-        selectNodeContents(node) { this.node = node },
+        selectNodeContents(node: TextNode) { selected = node },
         getBoundingClientRect:() => ({width:120,height:20,top:10,bottom:30,left:0,right:120}),
-        toString() { return this.node.text }
+        toString() { return required(selected).text }
       }
     }
   }
 
   let now = 1700000000000, serial = 0
-  const timers = new Map()
-  const clock = class extends Date { static now() { return now } }
-  function advance(milliseconds) {
+  const timers = new Map<number, {callback: ()=>void, due:number}>()
+  const clock = class extends Date { static override now() { return now } }
+  function advance(milliseconds: number) {
     now += milliseconds
     for (const [id,timer] of timers) if (timer.due <= now) {
       timers.delete(id)
@@ -66,46 +102,54 @@ function fixture(url='http://localhost:3000/preview') {
     getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'}),
     Node:{TEXT_NODE:3}, NodeFilter:{FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3}
   })
-  const events = {}, sent = [], injections = []
-  const listener = key => ({addListener:fn => { events[key] = fn }})
+  const sent: Message[] = [], injections: Injection[] = []
+  const events: Listeners = {message:unregistered, update:unregistered, remove:unregistered, replace:unregistered}
+  const listener = <K extends keyof Listeners>(key: K) => ({
+    addListener(fn: Listeners[K]) { events[key] = fn }
+  })
   const runtime = {
-    id:'a'.repeat(32), getURL:path => 'chrome-extension://' + runtime.id + '/' + path,
+    id:'a'.repeat(32), getURL:(path: string): string => 'chrome-extension://' + runtime.id + '/' + path,
     onMessage:listener('message')
   }
   const chrome = {
     runtime, action:{setBadgeText:async () => {}},
     tabs:{
       onUpdated:listener('update'), onRemoved:listener('remove'), onReplaced:listener('replace'),
-      get:async id => ({id,active:page.active,url:location.href})
+      get:async (id: number) => ({id,active:page.active,url:location.href})
     },
-    scripting:{async executeScript({target,func,args=[],world:mode}) {
+    scripting:{async executeScript({target,func,args=[],world:mode}: Script) {
       injections.push({id:target.tabId, doc:target.documentIds?.[0], mode, name:func.name, args})
       if (target.documentIds && target.documentIds[0] !== page.documentId) throw Error('Document detached')
       // Chrome serializes the injected function without the worker's closures.
-      const injected = vm.runInContext('(' + func.toString() + ')', world)
+      const injected: unknown = vm.runInContext('(' + func.toString() + ')', world)
+      assert(typeof injected === 'function')
       // The separate Chrome fixture covers the DOM wizard. Exercise the real
       // probe here, then stand in for the wizard response at the boundary.
-      const result=func.name==='readerStep' && args[1]!=='probe' && page.readerStep ?
+      const result: unknown=func.name==='readerStep' && args[1]!=='probe' && page.readerStep ?
         await page.readerStep(...args) : func.name==='studioStep' && args[2]!=='probe' && page.step ?
         await page.step(...args) : await injected(...args)
       return [{frameId:0,documentId:page.documentId,result}]
     }}
   }
 
-  let socket, grant
+  let socket: Socket, grant: unknown
   class Socket {
-    constructor(address) {
+    readonly address: string
+    readyState: number
+    onopen: ()=>void = unregistered
+    onmessage: (event:{data:string})=>Promise<void> = unregistered
+    constructor(address: string) {
       this.address = address
       this.readyState = 1
       socket = this
       queueMicrotask(() => this.onopen())
     }
     close() { this.readyState = 3 }
-    receive(msg) { return this.onmessage({data:JSON.stringify(msg)}) }
-    send(data) {
-      const msg = JSON.parse(data)
+    receive(msg: Message) { return this.onmessage({data:JSON.stringify(msg)}) }
+    send(data: string) {
+      const msg = record(JSON.parse(data))
       sent.push(msg)
-      const reply = response => queueMicrotask(() => this.receive(response))
+      const reply = (response: Message) => queueMicrotask(() => this.receive(response))
       if (msg.key) reply({action:'connected',origin:location.origin,project:'Demo'})
       if (msg.action === 'allow' || msg.action==='reader-allow') {
         grant = msg.request
@@ -121,40 +165,40 @@ function fixture(url='http://localhost:3000/preview') {
   const worker = vm.createContext({
     chrome, WebSocket:Socket, URL, Date:clock,
     crypto:{randomUUID:() => '00000000-0000-4000-8000-' + String(++serial).padStart(12,'0')},
-    setTimeout(callback,delay) { timers.set(++serial,{callback,due:now+delay}); return serial },
-    clearTimeout:id => timers.delete(id), setInterval:() => 0, clearInterval:() => {},
-    importScripts(name) { vm.runInContext(read(name), worker, {filename:name}) }
+    setTimeout(callback: ()=>void,delay: number) { timers.set(++serial,{callback,due:now+delay}); return serial },
+    clearTimeout:(id: number) => timers.delete(id), setInterval:() => 0, clearInterval:() => {},
+    importScripts(name: string) { vm.runInContext(read(name), worker, {filename:name}) }
   })
-  const script = manifest.background.service_worker
-  vm.runInContext(read(script), worker, {filename:script})
-  const popup = {id:runtime.id,url:runtime.getURL(manifest.action.default_popup)}
-  const send = (kind,params={}) => new Promise(resolve => {
+  vm.runInContext(read(workerName), worker, {filename:workerName})
+  const popup = {id:runtime.id,url:runtime.getURL(popupName)}
+  const send = (kind: string,params: Message={}) => new Promise<unknown>(resolve => {
     const accepted = events.message({kind,id:tabId,...params}, popup, resolve)
     assert.equal(accepted,true)
-  })
+  }).then(record)
   async function pair() {
     assert.equal((await send('pair',{code})).paired,true)
     assert.equal(socket.address,'ws://127.0.0.1:45291/pair')
     assert.deepEqual(sent.at(-1),{key:code.split('.')[1],origin:location.origin})
   }
-  const request = (operation,extra={}) => socket.receive({
+  const request = (operation: string,extra: Message={}) => socket.receive({
     action:'local',origin:location.origin,grant,request:'operation',operation,...extra
   })
-  const readStep = (operation,extra={}) => request(operation,{action:'reader',...extra})
-  const permitRead = (extra={}) => send('reader-allow',{authorised:true,project:'Demo',site:location.origin,...extra})
-  const studio=(operation,extra={})=>socket.receive({
+  const readStep = (operation: string,extra: Message={}) => request(operation,{action:'reader',...extra})
+  const permitRead = (extra: Message={}) => send('reader-allow',{authorised:true,project:'Demo',site:location.origin,...extra})
+  const studio=(operation: string,extra: Message={})=>socket.receive({
     action:'studio',operation,origin:location.origin,channel:location.pathname.split('/')[2],
     job:'JOB_A',request:'REQ_'+(++serial),grant,payload:operation==='abort'?{}:{visibility:'Unlisted'},...extra
   })
   return {events, page, window, sent, injections, pair, send, advance, request, studio,readStep,permitRead,
-    receive:msg => socket.receive(msg), closed:() => socket.readyState === 3}
+    receive:(msg: Message) => socket.receive(msg), closed:() => socket.readyState === 3}
 }
 
 test('pairing requires the extension popup and a correctly formatted code',async () => {
+  assert(Array.isArray(manifest.permissions))
   assert.deepEqual([...manifest.permissions].sort(),['activeTab','scripting'])
   assert.equal(manifest.host_permissions,undefined)
   const f = fixture()
-  assert.equal(f.events.message({kind:'pair',code},{id:'other',url:'https://fixture.test'},assert.fail),undefined)
+  assert.equal(f.events.message({kind:'pair',code},{id:'other',url:'https://fixture.test'},unregistered),undefined)
   assert.ok((await f.send('pair',{code:'not-a-code'})).error)
   assert.equal(f.sent.length,0)
   await f.pair()
@@ -174,7 +218,7 @@ test('text requires preview and fresh confirmation, with no automatic sharing',a
   assert.equal(f.sent.length,1)
   const next = await preview()
   assert.ok((await f.send('share',{previewId:next.previewId})).message)
-  assert.equal(f.sent.at(-1).text,f.page.text)
+  assert.equal(required(f.sent.at(-1)).text,f.page.text)
   assert.ok((await f.send('share',{previewId:next.previewId})).error)
   for (const sample of ['session data','passcode 123456','٩٨٧٦٥٤','https://fixture.test/?key=abc']) {
     f.page.text = sample
@@ -203,7 +247,8 @@ test('local inspection returns measurements only and accepts direction-only scro
   await f.pair()
   assert.equal((await f.send('allow')).automation,true)
   await f.request('inspect')
-  const {action,ok,report} = f.sent.at(-1)
+  const {action,ok,report:raw} = required(f.sent.at(-1))
+  const report=record(raw)
   assert.equal(action,'layout')
   assert.equal(ok,true)
   assert.equal(report.headings,1)
@@ -237,7 +282,7 @@ test('popup and host revocation, expiry and a new private form stop further acce
     if (event==='password') {
       f.page.password = true
       await f.request('scroll-down')
-      assert.equal(f.sent.at(-1).action,'revoke')
+      assert.equal(required(f.sent.at(-1)).action,'revoke')
     }
     assert.equal((await f.send('status')).automation,false)
     const count = f.injections.length
@@ -269,7 +314,7 @@ test('a different document at the same origin cannot inherit the grant',async ()
   f.page.documentId = 'document-2'
   await f.request('scroll-down')
   assert.equal(f.window.scrollY,0)
-  assert.equal(f.sent.at(-1).action,'revoke')
+  assert.equal(required(f.sent.at(-1)).action,'revoke')
   assert.equal((await f.send('status')).automation,false)
 })
 
@@ -304,18 +349,18 @@ test('research worker enforces action scope, evidence limits, document pin and t
   assert.equal(f.injections.length,2)
   await f.readStep('read')
   assert.deepEqual(f.sent.at(-1),{action:'reader-report',origin:f.page.location.origin,request:'operation',ok:true,text:'The story'})
-  assert.equal(f.injections.at(-1).doc,'document-1')
-  assert.equal(f.injections.at(-1).mode,'ISOLATED')
+  assert.equal(required(f.injections.at(-1)).doc,'document-1')
+  assert.equal(required(f.injections.at(-1)).mode,'ISOLATED')
   await f.send('revoke')
   await f.readStep('read')
   assert.equal(f.injections.length,4)
-  assert.equal(f.injections.at(-1).name,'forgetReader')
+  assert.equal(required(f.injections.at(-1)).name,'forgetReader')
   assert.equal((await f.permitRead({links:true})).links,true)
   await f.readStep('follow 3')
   assert.deepEqual(f.sent.at(-1),{action:'reader-report',origin:f.page.location.origin,request:'operation',ok:true,path:'/other'})
   f.page.documentId='replaced'
   await f.readStep('read')
-  assert.equal(f.sent.at(-1).action,'revoke')
+  assert.equal(required(f.sent.at(-1)).action,'revoke')
 })
 test('reader expires after five minutes or twelve commands and excludes layout grants',async()=>{
   const f=fixture()
@@ -332,8 +377,8 @@ test('reader expires after five minutes or twelve commands and excludes layout g
   assert.ok((await f.permitRead()).error)
 })
 const dashboard='https://studio.youtube.com/channel/'+channel
-const allowStudio=f=>f.send('studio-allow',{authorised:true,channel})
-const studioReply=f=>f.sent.filter(msg=>msg.action==='studio-reply').at(-1)
+const allowStudio=(f: Fixture)=>f.send('studio-allow',{authorised:true,channel})
+const studioReply=(f: Fixture)=>required(f.sent.findLast(msg=>msg.action==='studio-reply'))
 async function pairedStudio() {
   const f=fixture(dashboard)
   f.page.dashboard=true
@@ -370,7 +415,7 @@ test('Studio opt-in requires the exact dashboard, visible signed-in UI and expli
   f.page.password=false
   f.page.override={channel:'UC'+'B'.repeat(22)}
   assert.ok((await allowStudio(f)).error)
-  assert.equal(f.sent.at(-1).action,'studio-revoke')
+  assert.equal(required(f.sent.at(-1)).action,'studio-revoke')
   f.page.location.pathname='/channel/UC'+'B'.repeat(22)
   assert.equal((await f.send('status')).paired,false)
   assert.equal(f.closed(),true)
@@ -386,20 +431,20 @@ test('Studio bridge binds the exact grant, origin, channel, upload and visibilit
     await f.studio('start',change)
     assert.equal(studioReply(f).state,'blocked')
     assert.equal(f.injections.length,2)
-    assert.equal(f.sent.at(-1).action,'studio-revoke')
+    assert.equal(required(f.sent.at(-1)).action,'studio-revoke')
   }
   const f=await pairedStudio()
   await f.studio('start')
   assert.equal(studioReply(f).state,'ok')
   await f.studio('start',{job:'JOB_B'})
   assert.equal(studioReply(f).state,'blocked')
-  assert.equal(f.injections.at(-1).args[1],'JOB_A')
-  assert.equal(f.injections.at(-1).args[2],'abort')
+  assert.equal(required(f.injections.at(-1)).args[1],'JOB_A')
+  assert.equal(required(f.injections.at(-1)).args[2],'abort')
 })
 
 const uploadRoute=dashboard+'/videos/upload?d=ud'
 const draftRoute=uploadRoute+'&udvid=A1b2c3D_9-0'
-function changeRoute(f,url,extra={}) {
+function changeRoute(f: Fixture,url: string,extra: Message={}) {
   f.page.location.href=url
   f.events.update(tabId,{url,...extra})
 }
@@ -450,7 +495,7 @@ test('Studio transfer passes polling steps once and returns only the receipt ID'
     ['start',{state:'working'}],['start',{state:'ok'}],
     ['chunk',{state:'ok'}],['stage',{state:'ok'}],['advance',{state:'working'}],
     ['advance',{state:'saved',videoId:'A1b2c3D_9-0',page:'discard me'}]
-  ]
+  ] as const
   for(const [operation,result] of script) {
     f.page.step=async()=>result
     await f.studio(operation,operation==='chunk'?{payload:{kind:'video',offset:0,data:'YQ=='}}:{})
@@ -488,8 +533,8 @@ test('Studio grant stops on expiry, disconnect, private fill, tab change or fail
       await f.studio('stage',{channel})
     }
     assert.equal((await f.send('status')).studioUntil,undefined,event)
-    assert.equal(f.injections.at(-1).args[2],'abort',event)
-    assert.equal(f.injections.at(-1).doc,'document-1')
+    assert.equal(required(f.injections.at(-1)).args[2],'abort',event)
+    assert.equal(required(f.injections.at(-1)).doc,'document-1')
     assert.equal(f.injections.some(x=>x.name==='privateFill'),false)
     const count=f.injections.length
     await f.studio('advance')
@@ -500,78 +545,92 @@ test('Studio grant stops on expiry, disconnect, private fill, tab change or fail
 test('Studio abort discards a pending step and does not accept a late response',async()=>{
   const f=await pairedStudio()
   await f.studio('start')
-  let release
-  const gate=new Promise(resolve=>{release=resolve})
-  f.page.step=async(channel,job,operation)=>operation==='stage'?gate:{state:'ok'}
+  const {promise:gate,resolve:release}=Promise.withResolvers<{state:string}>()
+  f.page.step=async(_channel,_job,operation)=>operation==='stage'?gate:{state:'ok'}
   const staged=f.studio('stage')
   await new Promise(resolve=>setImmediate(resolve))
-  assert.equal(f.injections.at(-1).args[2],'stage')
+  assert.equal(required(f.injections.at(-1)).args[2],'stage')
   await f.studio('abort')
   release({state:'ok'})
   await staged
-  assert.equal(f.injections.at(-1).args[2],'abort')
+  assert.equal(required(f.injections.at(-1)).args[2],'abort')
   assert.equal(f.sent.filter(m=>m.action==='studio-reply').length,2)
   assert.equal((await f.send('status')).uploading,false)
 })
+
+type PopupMessage = Message & {kind:string, id:number}
+type PopupField = {
+  id: string
+  hidden: boolean
+  checked: boolean
+  textContent: string
+  value: string
+  className?: string
+  onclick: ()=>Promise<void>
+  onsubmit: (event:{preventDefault():void})=>void
+}
+
+function popupFields() {
+  const fields = new Map<string, PopupField>()
+  for (const [,id] of read('pair.html').matchAll(/\bid="([^"]+)"/g)) {
+    assert(id)
+    fields.set(id,{id,hidden:true,checked:false,textContent:'',value:'',onclick:unregistered,onsubmit:unregistered})
+  }
+  return (id: string) => required(fields.get(id))
+}
 
 test('Studio popup shows the paired project, requires fresh consent and resets on expiry or revocation',async()=>{
   const f=fixture(dashboard)
   f.page.dashboard=true
   await f.pair()
-  const fields={}
-  for(const [,id] of read('pair.html').matchAll(/\bid="([^"]+)"/g)) {
-    fields[id]={id,hidden:true,checked:false,textContent:'',value:''}
-  }
-  let refresh
+  const fields = popupFields()
+  let refresh: (()=>void) | undefined
   const settle=()=>new Promise(resolve=>setImmediate(resolve))
-  const submit=()=>fields.studioGrant.onsubmit({preventDefault(){}})
+  const submit=()=>fields('studioGrant').onsubmit({preventDefault(){}})
   vm.runInNewContext(read('pair.js'),{
-    URL,document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},
+    URL,document:{getElementById:fields,querySelectorAll:()=>[]},
     chrome:{
       tabs:{query:async()=>[{id:tabId,url:dashboard}]},
-      runtime:{sendMessage:({kind,id,...params})=>f.send(kind,params)}
+      runtime:{sendMessage:({kind,id,...params}: PopupMessage)=>f.send(kind,params)}
     },
-    setTimeout(callback){refresh=callback;return 1},clearTimeout(){refresh=undefined}
+    setTimeout(callback: ()=>void){refresh=callback;return 1},clearTimeout(){refresh=undefined}
   })
   await settle()
-  assert.equal(fields.studio.hidden,false)
-  assert.equal(fields.channel.textContent,channel)
-  assert.equal(fields.project.textContent,'Demo')
+  assert.equal(fields('studio').hidden,false)
+  assert.equal(fields('channel').textContent,channel)
+  assert.equal(fields('project').textContent,'Demo')
   for(const action of ['revoke','expire']) {
     const count=f.sent.length
     submit()
     await settle()
     assert.equal(f.sent.length,count)
-    fields.permission.checked=true
+    fields('permission').checked=true
     submit()
     await settle()
-    assert.equal(fields.studioActive.hidden,false)
-    assert.equal(fields.studioGrant.hidden,true)
-    assert.equal(fields.read.hidden,true)
-    assert.match(fields.studioExpiry.textContent,/Access ends/)
-    assert.equal(fields.permission.checked,false)
-    if(action==='revoke') await fields.studioRevoke.onclick()
+    assert.equal(fields('studioActive').hidden,false)
+    assert.equal(fields('studioGrant').hidden,true)
+    assert.equal(fields('read').hidden,true)
+    assert.match(fields('studioExpiry').textContent,/Access ends/)
+    assert.equal(fields('permission').checked,false)
+    if(action==='revoke') await fields('studioRevoke').onclick()
     else {
       f.advance(14400001)
-      await refresh()
+      await required(refresh)()
     }
-    assert.equal(f.sent.at(-1).action,'studio-revoke')
-    assert.equal(fields.studioActive.hidden,true)
-    assert.equal(fields.studioGrant.hidden,false)
-    assert.equal(fields.read.hidden,false)
+    assert.equal(required(f.sent.at(-1)).action,'studio-revoke')
+    assert.equal(fields('studioActive').hidden,true)
+    assert.equal(fields('studioGrant').hidden,false)
+    assert.equal(fields('read').hidden,false)
   }
-  await fields.stop.onclick()
+  await fields('stop').onclick()
   assert.equal(f.closed(),true)
-  assert.equal(fields.paired.hidden,true)
+  assert.equal(fields('paired').hidden,true)
 })
 
-async function openArticlePopup(sendMessage) {
-  const fields = {}
-  for (const [,id] of read('pair.html').matchAll(/\bid="([^"]+)"/g)) {
-    fields[id] = {id,hidden:true,checked:false,textContent:'',value:''}
-  }
+async function openArticlePopup(sendMessage: (message: PopupMessage)=>Promise<Message>) {
+  const fields = popupFields()
   vm.runInNewContext(read('pair.js'),{
-    URL,document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},
+    URL,document:{getElementById:fields,querySelectorAll:()=>[]},
     chrome:{tabs:{query:async()=>[{id:tabId,url:article}]},runtime:{sendMessage}},
     setTimeout:()=>1,clearTimeout:()=>{}
   })
@@ -584,49 +643,49 @@ test('popup refuses a malformed paired tab or preview instead of offering to sha
   await f.pair()
   const status = await f.send('status')
   const invalid = await openArticlePopup(async({kind})=>kind==='stop' ? f.send('stop') : {...status,private:'false'})
-  assert.equal(invalid.paired.hidden,true)
-  assert.equal(invalid.result.className,'error')
-  assert.equal(invalid.pair.hidden,true)
-  assert.equal(invalid.stop.hidden,false)
-  await invalid.stop.onclick()
+  assert.equal(invalid('paired').hidden,true)
+  assert.equal(invalid('result').className,'error')
+  assert.equal(invalid('pair').hidden,true)
+  assert.equal(invalid('stop').hidden,false)
+  await invalid('stop').onclick()
   assert.equal(f.closed(),true)
-  assert.equal(invalid.stop.hidden,true)
-  assert.equal(invalid.pair.hidden,false)
+  assert.equal(invalid('stop').hidden,true)
+  assert.equal(invalid('pair').hidden,false)
 
   const fields = await openArticlePopup(async({kind})=>kind==='status' ? status : {text:'Missing preview ID'})
-  await fields.selection.onclick()
-  assert.equal(fields.preview.hidden,true)
-  assert.equal(fields.text.textContent,'')
-  assert.equal(fields.result.className,'error')
+  await fields('selection').onclick()
+  assert.equal(fields('preview').hidden,true)
+  assert.equal(fields('text').textContent,'')
+  assert.equal(fields('result').className,'error')
 })
 
 test('reader popup binds fresh consent to the displayed project, site and linked articles',async()=>{
   const f = fixture(article)
   await f.pair()
-  const sent = []
+  const sent: PopupMessage[] = []
   const fields = await openArticlePopup(({kind,id,...params})=>{
     sent.push({kind,id,...params})
     return f.send(kind,params)
   })
-  assert.equal(fields.reader.hidden,false)
-  fields.articleLinks.checked=true
+  assert.equal(fields('reader').hidden,false)
+  fields('articleLinks').checked=true
   const submit = async()=>{
-    fields.readerGrant.onsubmit({preventDefault(){}})
+    fields('readerGrant').onsubmit({preventDefault(){}})
     await new Promise(resolve=>setImmediate(resolve))
   }
   await submit()
   assert.equal(sent.length,1)
-  fields.readerConsent.checked=true
+  fields('readerConsent').checked=true
   await submit()
   assert.deepEqual(sent.at(-1),{
     id:tabId,kind:'reader-allow',site:'https://news.example.test',project:'Demo',authorised:true,links:true
   })
-  assert.equal(fields.readerActive.hidden,false)
-  assert.match(fields.readerInfo.textContent,/Includes public articles/)
-  assert.equal(fields.readerConsent.checked,false)
-  assert.equal(fields.articleLinks.checked,false)
-  await fields.revokeReader.onclick()
-  assert.equal(fields.readerActive.hidden,true)
+  assert.equal(fields('readerActive').hidden,false)
+  assert.match(fields('readerInfo').textContent,/Includes public articles/)
+  assert.equal(fields('readerConsent').checked,false)
+  assert.equal(fields('articleLinks').checked,false)
+  await fields('revokeReader').onclick()
+  assert.equal(fields('readerActive').hidden,true)
   await submit()
-  assert.equal(sent.at(-1).kind,'revoke')
+  assert.equal(required(sent.at(-1)).kind,'revoke')
 })

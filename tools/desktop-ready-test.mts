@@ -1,4 +1,4 @@
-// node --test tools/desktop-ready-test.mjs
+// node --test tools/desktop-ready-test.mts
 // Exercise the actual -verify-ui script without opening or controlling a desktop.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -10,30 +10,35 @@ const script = source.match(/runtime\.WindowExecJS\(ctx, `([^`]*checkReady[^`]*)
 assert.ok(script, 'No desktop verification script found')
 
 test('a covered composer signals readiness without waiting for animation frames', async () => {
-  const pending = []
-  const events = []
-  const fonts = Promise.withResolvers()
-  let entry
-  const window = {}
+  type Entry = {clientWidth: number, clientHeight: number, visibility: string}
+  type ReadyEvent = [name: string, capabilities: {video: boolean}]
+  type Retry = () => Promise<void>
+  const pending: Retry[] = []
+  const events: ReadyEvent[] = []
+  const fonts = Promise.withResolvers<void>()
+  let entry: Entry | undefined
+  const window: {runtime?: {EventsEmit: (...args: ReadyEvent) => void}} = {}
   const environment = {
     window,
     navigator: {},
     document: {
       fonts: {ready: fonts.promise},
-      querySelector(selector) {
+      querySelector(selector: string) {
         assert.equal(selector, '#prompt')
         return entry
       },
       createElement: () => ({canPlayType: () => 'probably'})
     },
-    getComputedStyle: node => node,
+    getComputedStyle: (node: Entry) => node,
     requestAnimationFrame: () => assert.fail('A covered window can suspend animation frames'),
-    setTimeout: callback => pending.push(callback)
+    setTimeout: (callback: Retry) => pending.push(callback)
   }
   function retry() {
     assert.equal(events.length, 0)
     assert.equal(pending.length, 1)
-    return pending.shift()()
+    const next = pending.shift()
+    assert(next)
+    return next()
   }
 
   await runInNewContext(script, environment)
@@ -58,6 +63,8 @@ test('a covered composer signals readiness without waiting for animation frames'
   await retry()
   assert.equal(pending.length, 0)
   assert.equal(events.length, 1)
-  assert.equal(events[0][0], 'harness:ready')
-  assert.equal(events[0][1].video, true)
+  const [event] = events
+  assert(event)
+  assert.equal(event[0], 'harness:ready')
+  assert.equal(event[1].video, true)
 })

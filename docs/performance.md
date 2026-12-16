@@ -1,9 +1,9 @@
 # Desktop startup and idle use
 
-Run the probe from the source checkout with Node 22 or newer, Go 1.26 or newer and the [native build prerequisites](../README.md#build-and-test-from-source). Use a logged-in desktop with a display. Leave the test windows untouched. The probe prints progress to stderr and writes a JSON report to stdout.
+Run the probe from the source checkout with Node 24 or Node 22.18+, Go 1.26 or newer and the [native build prerequisites](../README.md#build-and-test-from-source). Use a logged-in desktop with a display. Leave the test windows untouched. The probe prints progress to stderr and writes a JSON report to stdout.
 
 ```sh
-node tools/desktop-benchmark.mjs --runs=3 --seconds=22 > native.json
+node tools/desktop-benchmark.mts --runs=3 --seconds=22 > native.json
 ```
 
 Each round starts the app twice, alternating the order of the two profiles. The default three rounds take about two and a half minutes plus build time. A quick smoke test can use `--runs=1 --seconds=3`. The supported ranges are 1–20 rounds and 3–120 idle seconds. Use at least 22 seconds to cover a scheduler tick.
@@ -12,7 +12,7 @@ For an additional loopback test, install the existing JavaScript development dep
 
 ```sh
 npm ci
-node tools/desktop-benchmark.mjs --web --runs=1 --seconds=3 > web.json
+node tools/desktop-benchmark.mts --web --runs=1 --seconds=3 > web.json
 ```
 
 ## Covered windows
@@ -20,7 +20,7 @@ node tools/desktop-benchmark.mjs --web --runs=1 --seconds=3 > web.json
 Some webviews suspend animation frames when another window covers the app. The packaged `-verify-ui` check waits for the desktop bridge and a composer with positive dimensions and visible CSS. It rechecks the same element after fonts load. A covered window can therefore pass, while a hidden or unlaid-out composer times out. The following test exercises the embedded check without opening a window. It simulates withheld animation frames, delayed fonts, missing layout, a missing bridge and a composer replacement.
 
 ```sh
-node --test tools/desktop-ready-test.mjs
+node --test tools/desktop-ready-test.mts
 ```
 
 ## What the numbers cover

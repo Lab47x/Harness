@@ -2,12 +2,13 @@
 // the Creative composer. Every page resource and API response is intercepted.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {record} from './fixture-data.mts'
 import {chromium} from 'playwright-core'
 
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
  const context=await browser.newContext({serviceWorkers:'block'})
- const page=await context.newPage(),errors=[],requests=[]
+ const page=await context.newPage(),errors: string[]=[],requests: unknown[]=[]
  const sources=['one','two','three'].map(id=>({id,name:id,kind:'link',url:'https://example.org/'+id}))
  const item={workflowId:'weekly',workflowName:'Weekly film',research:'Earlier brief',status:'complete',kind:'video',title:'Original',createdAt:new Date().toISOString(),youtube:{channel:'private-account'},youtubeStatus:'saved',plan:{coverText:'Original',drafts:{instagram:'Post'}}}
  const state={ffmpeg:true,imageProviders:[],sources,items:[
@@ -41,9 +42,9 @@ try{
  await page.goto('https://revision.invalid/')
  const version=page.locator('.cr-version')
  await version.waitFor()
- const selected=()=>page.locator('[data-pick][aria-pressed=true]').evaluateAll(nodes=>nodes.map(n=>n.closest('[data-source]').dataset.source))
+ const selected=()=>page.locator('[data-pick][aria-pressed=true]').evaluateAll(nodes=>nodes.map(n=>n.closest('[data-source]')?.getAttribute('data-source')))
  assert.deepEqual(await selected(),['one','two'])
- assert.match(await page.locator('.cr-note').textContent(),/Weekly film.*cover.*drafts.*saved research/)
+ assert.match(await page.locator('.cr-note').innerText(),/Weekly film.*cover.*drafts.*saved research/)
  await page.locator('[data-mode=image]').click()
  assert.deepEqual(await selected(),[])
  await page.locator('[data-mode=auto]').click()
@@ -57,7 +58,7 @@ try{
  await page.locator('[data-source=one] [data-pick]').click()
  await page.evaluate(()=>window.submit())
  assert.equal(requests.length,1)
- const edit=requests[0]
+ const edit=record(requests[0])
  assert.equal(edit.parentId,'earlier')
  assert.equal(edit.fresh,false)
  assert.deepEqual(edit.sourceIds,['three','one'])
@@ -65,8 +66,8 @@ try{
  await version.selectOption('')
  assert.deepEqual(await selected(),[])
  await page.evaluate(()=>window.submit())
- assert.equal(requests[1].parentId,'')
- assert.equal(requests[1].fresh,true)
+ assert.equal(record(requests[1]).parentId,'')
+ assert.equal(record(requests[1]).fresh,true)
  assert.deepEqual(errors,[])
  console.log('Revision source selection, mode changes, stale files and independent approvals passed')
 }finally{await browser.close()}
