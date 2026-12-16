@@ -251,10 +251,11 @@ func (a *App) exportMedia(ctx context.Context, projectID, itemID, folder string)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false)
 		return enc.Encode(struct {
-			Title       string   `json:"title"`
-			Description string   `json:"description"`
-			Tags        []string `json:"tags"`
-		}{x.Title, x.Description, x.Tags})
+			Title       string            `json:"title"`
+			Description string            `json:"description"`
+			Tags        []string          `json:"tags"`
+			Drafts      map[string]string `json:"drafts,omitempty"`
+		}{x.Title, x.Description, x.Tags, x.Plan.Drafts})
 	})
 	if err != nil {
 		return "", err

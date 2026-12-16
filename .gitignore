@@ -31,4 +31,5 @@
 /run-*.json
 /runs-*.json
 /schedules.json
+/workflows-*.json
 /skills.json

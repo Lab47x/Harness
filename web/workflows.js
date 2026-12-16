@@ -1,0 +1,120 @@
+import {api,esc,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate,activeStudioGrant} from './ui.js'
+
+const names={instagram:'Instagram',linkedin:'LinkedIn'}
+const steps=w=>[w.channel?'Channel research':'Project sources',w.kind==='video'?'Video':'Brief',w.cover?'Cover':'',...(w.destinations||[]).map(d=>names[d]+' draft')].filter(Boolean).join(' → ')
+const select=(label,name,values,value)=>`<label class="field">${label}<select name="${name}">${options(values,value)}</select></label>`
+const check=(name,label,checked=false)=>`<label class="checkrow"><input type="checkbox" name="${name}" ${checked?'checked':''}>${esc(label)}</label>`
+
+export function workflows({projectId,state,prompt,kind,chosen,post,update,root}){
+ const living=form=>root.isConnected&&form.isConnected
+ function library(){
+  const all=state.workflows||[]
+  const m=modal('Workflows',`<div class="line"><p class="hint">Reuse instructions and sources in this project. Each run creates a new version.</p>
+  ${btn('New workflow','plus','new-workflow','btn primary')}</div>
+  ${all.length?all.map((w,i)=>`<article class="job" data-flow="${i}"><strong>${esc(w.name)}</strong><p class="hint">${esc(steps(w))}</p>
+  <div class="line">${btn('Run','play','run-template','btn sm') }${btn('Schedule','calendar-clock','schedule-template','btn sm')}<span class="space"></span>${ib('Duplicate','copy','copy-template')}${ib('Delete','trash-2','delete-template')}</div></article>`).join(''):
+  '<p class="hint">Start with a brief or video. Add channel research, a cover and social drafts as needed.</p>'}`,540)
+  m.onclick=e=>{
+   const action=e.target.closest('button')?.dataset.do
+   if(action==='new-workflow')return create({kind:kind==='text'?'text':'video',prompt,sourceIds:chosen})
+   const w=all[e.target.closest('[data-flow]')?.dataset.flow]
+   if(!w)return
+   if(action==='copy-template')return create({...w,name:w.name+' copy'})
+   if(action==='run-template'||action==='schedule-template')return launch(w,action==='schedule-template')
+   if(action==='delete-template'){
+    const dialog=modal('Delete workflow?',`<form><p>Remove ${esc(w.name)} from this project? Existing versions stay available.</p>${foot('Delete')}</form>`)
+    $('form',dialog).onsubmit=async event=>{
+     event.preventDefault()
+     const form=event.currentTarget
+     state=await post({action:'delete-workflow',workflowId:w.id})
+     if(living(form)){update(state);library()}
+    }
+   }
+  }
+ }
+ function create(w){
+  const ids=w.sourceIds||[]
+  const m=modal('New workflow',`<form>
+  ${fields('Name','name',w.name,'Weekly film')}
+  ${select('Output','kind',[['video','Video'],['text','Creative brief']],w.kind)}
+  <label class="field">Instructions<textarea name="prompt" rows="4" required maxlength="16000" placeholder="Create a short original film using my clips…">${esc(w.prompt)}</textarea></label>
+  ${ids.length?check('pin','Use only the '+ids.length+' selected sources',true):'<p class="hint">Runs use the latest sources in this project.</p>'}
+  ${fields('Research a YouTube channel · optional','channel',w.channel,'UC… or youtube.com/channel/UC…')}
+  <p class="hint">Each run reads the public feed without a login and shares recent titles and descriptions with the project’s approved models. Use only where authorised.</p>
+  ${check('cover','Design a thumbnail with a headline',w.cover)}
+  ${Object.entries(names).map(([k,n])=>check(k,'Prepare a local '+n+' draft',w.destinations?.includes(k))).join('')}
+  ${foot('Save workflow')}</form>`,540)
+  const f=$('form',m),c=f.elements
+  c.kind.onchange=()=>c.cover.closest('label').hidden=c.kind.value!=='video'
+  c.kind.onchange()
+  f.onsubmit=async e=>{
+   e.preventDefault()
+   const workflow={name:c.namedItem('name').value,kind:c.kind.value,prompt:c.prompt.value,channel:c.channel.value.trim().replace(/^(?:https:\/\/)?(?:www\.)?youtube\.com\/channel\//,'').replace(/\/$/,''),
+    cover:c.kind.value==='video'&&c.cover.checked,sourceIds:c.pin?.checked?ids:[],destinations:Object.keys(names).filter(d=>c[d].checked)}
+   await submit(f,async()=>{
+    state=await post({action:'save-workflow',workflow})
+    if(living(f)){update(state);library()}
+   })
+  }
+ }
+ async function submit(f,action){
+  const button=$('[type=submit]',f)
+  if(button.disabled)return
+  button.disabled=true
+  try{await action()}finally{button.disabled=false}
+ }
+ async function launch(w,schedule){
+  const next=new Date(Date.now()+3600000)
+  const m=modal(schedule?'Schedule workflow':'Run workflow',`<form>
+   <h3>${esc(w.name)}</h3><p class="hint">${esc(steps(w))}</p><p class="prose">${esc(w.prompt)}</p>
+   <p class="hint">${w.channel?'Research '+esc(w.channel)+' · ':''}${w.sourceIds?.length?w.sourceIds.length+' pinned sources':'Current project sources'}</p>
+   ${schedule?select('Repeat','rate',[['once','Once'],['hourly','Hourly'],['daily','Daily'],['weekly','Weekly']],'once')+fields('Start','next',new Date(+next-next.getTimezoneOffset()*60000).toISOString().slice(0,16),'','datetime-local'):''}
+   <div data-studio></div>${foot(schedule?'Schedule':'Run workflow')}</form>`,510)
+  const f=$('form',m), c=f.elements
+  let grant
+  f.onsubmit=e=>{
+   e.preventDefault()
+   return submit(f,async()=>{
+    const request={projectId,workflowId:w.id}
+    if(c.upload?.checked){
+     if(!grant||!c.kids.value||!c.altered.value)throw Error('Answer both content questions.')
+     request.studioGrant=grant.id
+     request.youtube={channel:grant.channel,kids:c.kids.value==='yes',altered:c.altered.value==='yes'}
+    }
+    if(schedule){
+     await api('/api/schedules',{...request,rate:c.rate.value,next:new Date(c.next.value).toISOString()})
+     if(living(f)){closeModal();toast('Workflow scheduled. Manage it in Automations.')}
+    }else{
+     const result=await post({action:'run-workflow',...request})
+     if(root.isConnected)update(result,true)
+     if(living(f))closeModal()
+    }
+   })
+  }
+  if(w.kind!=='video')return
+  grant=await activeStudioGrant(projectId)
+  if(!living(f))return
+  const answers=[['','Choose…'],['yes','Yes'],['no','No']]
+  $('[data-studio]',f).innerHTML=grant?`${check('upload','Upload as Unlisted to '+grant.channel)}
+  <section hidden><p class="hint">This sends the finished video without another prompt. Permission ends ${shortDate(grant.until)}. ${schedule?'A matching grant must be active for each scheduled run.':''}</p>
+  ${select('Made for kids?','kids',answers,'') }${select('Requires altered or synthetic content disclosure?','altered',answers,'')}</section>`:
+  '<p class="hint">Preview only. To upload automatically, pair an authorised YouTube Studio dashboard first.</p>'
+  if(grant)c.upload.onchange=()=>{$('section',f).hidden=!c.upload.checked}
+ }
+ library()
+}
+
+export function workflowResults(x){
+ const drafts=Object.keys(x.plan?.drafts||{}).filter(d=>Object.hasOwn(names,d))
+ return `${x.research?`<details><summary>Research brief · ${x.evidence?.length||0} recent uploads</summary><p>${esc(x.research)}</p>
+ ${(x.evidence||[]).map((v,i)=>`<p>${i+1}. ${esc(v.title)} · ${esc(v.published)}<br><small>${esc(v.url)}</small></p>`).join('')}</details>`:''}
+ ${drafts.length?`<div class="cr-version-tools">${drafts.map(d=>`<button data-draft="${d}">${names[d]} draft</button>`).join('')}</div>`:''}`
+}
+export function openDraft(x,d,projectId){
+ if(!Object.hasOwn(names,d)||!x?.plan?.drafts?.[d])return
+ const m=modal(names[d]+' draft',`<p class="hint">Local copy for ${esc(x.title)}. Review your file and account before posting in the browser.</p>
+  <textarea rows="8" aria-label="Draft" readonly>${esc(x.plan.drafts[d])}</textarea>
+  <footer class="actions">${btn('Copy text','copy','copy-draft')}${btn('Open '+names[d],'external-link','open-draft','btn primary')}</footer>`)
+ $('[data-do=copy-draft]',m).onclick=async()=>{const box=$('textarea',m);box.select();await navigator.clipboard.writeText(box.value);toast('Draft copied')}
+ $('[data-do=open-draft]',m).onclick=()=>api('/api/browser',{action:'open',projectId,url:d==='instagram'?'https://www.instagram.com/':'https://www.linkedin.com/feed/'})
+}

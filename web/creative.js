@@ -1,4 +1,5 @@
 import {api,esc,icon,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate,activeStudioGrant} from './ui.js'
+import {workflows,workflowResults,openDraft} from './workflows.js'
 
 const glyph={image:'image',video:'clapperboard',audio:'audio-lines',link:'globe',text:'file-text',auto:'sparkles'}
 const timecode=t=>[Math.floor(t/60),Math.floor(t%60)].map(x=>String(x).padStart(2,'0')).join(':')
@@ -31,7 +32,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   <div class="cr-head" data-tools></div>
   <div class="cr-preview"></div>
   <div class="cr-head cr-sourcehead"><strong>Sources</strong><span data-count></span><span class="cr-spacer"></span>
-  ${ib('Refresh sources','refresh-cw','cr-refresh')}${btn('Add sources','plus','cr-add','btn sm')}</div>
+  ${ib('Refresh sources','refresh-cw','cr-refresh')}${btn('Workflows','workflow','cr-workflows','btn sm')}${btn('Add sources','plus','cr-add','btn sm')}</div>
   <div class="cr-sources" aria-label="Project sources"></div>
  </section>
  <section class="cr-right" aria-label="Creative conversation">
@@ -84,6 +85,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   if(node)node.textContent=currentItem()?.kind==='video'?timecode(playhead):''
  }
  function preview(){
+  prompt.dataset.voiceContext=current||'new'
   const item=currentItem(),list=versions()
   el('[data-tools]').innerHTML=`<strong>Preview</strong>${list.length?`<select aria-label="Preview version" class="cr-version">${options([['','New task'],...list.map(x=>[x.id,'Version '+ordinal(x.id)+' · '+(x.kind==='text'?'Brief':x.kind)])],current)}</select>`:''}
    <span class="cr-spacer"></span>
@@ -140,10 +142,11 @@ export async function creative(root,{project,account,showProject},composer,selec
   log.innerHTML=items.length?[...items].reverse().map(x=>`<article data-entry="${esc(x.id)}" class="cr-entry">
    <p class="cr-you">${esc(x.prompt)}</p>
    <div class="cr-response"><div><small>${shortDate(x.createdAt)}${x.playhead?' · '+timecode(x.playhead):''}</small></div>
-   ${x.status==='running'?`<div class="cr-working">${icon('loader-circle',15)}${x.youtube?'Rendering for YouTube · Unlisted…':'Preparing your version…'}${btn('Stop','','cr-stop','btn sm')}</div>`:x.status==='complete'?
+   ${x.workflowName?`<strong>${esc(x.workflowName)}</strong>`:''}
+   ${x.status==='running'?`<div class="cr-working">${icon('loader-circle',15)}${esc(x.step||(x.youtube?'Rendering for YouTube · Unlisted…':'Preparing your version…'))}${btn('Stop','','cr-stop','btn sm')}</div>`:x.status==='complete'?
     `<p>${esc(x.kind==='text'?x.title||'Your brief is ready.':x.answer||'Ready to preview.')}</p>
      ${x.memoryError?`<p class="hint">${esc(x.memoryError)}</p>`:""}<div class="cr-version-tools"><button class="cr-jump" data-version="${esc(x.id)}" aria-pressed="${x.id===current}">${icon(glyph[x.kind],15)}Version ${ordinal(x.id)}${icon(x.id===current?'check':'arrow-up-right',14)}</button>
-     <button data-schedule="${esc(x.id)}" title="Schedule this prompt">${icon('calendar-clock',14)}Schedule prompt</button></div>${uploadStatus(x)}`:
+     <button data-schedule="${esc(x.id)}" title="Schedule this prompt">${icon('calendar-clock',14)}Schedule prompt</button></div>${workflowResults(x)}${uploadStatus(x)}`:
     `<p>${esc(x.error||'Task stopped.')}</p><button class="link" data-retry="${esc(x.id)}">Edit request</button>`}</div>
    </article>`).join(''):`<div class="cr-intro"><h3>Start with an idea</h3><p>Add your sources or describe a new image. You can ask for changes at any point in a preview.</p>
     ${[['video','Edit a short video'],['image','Create an image'],['text','Write a creative brief']].map(([k,v])=>`<button data-suggest="${k}">${icon(glyph[k],17)}${v}${icon('arrow-up-right',14)}</button>`).join('')}</div>`
@@ -168,7 +171,7 @@ export async function creative(root,{project,account,showProject},composer,selec
     const item=byId(id)
     if(item?.status==='complete'&&last.status==='running'){current=id;playhead=item.playhead||0;if(item.kind==='image')kind='image'}
     if(!active()||item?.status!==last.status||item?.youtubeStatus!==last.youtubeStatus)redraw()
-    else if(item?.youtubeMessage!==last.youtubeMessage)conversation()
+    else if(item?.youtubeMessage!==last.youtubeMessage||item?.step!==last.step)conversation()
    }catch(e){toast(e.message)}
    schedule()
   },1300)
@@ -308,6 +311,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   const d=b.dataset,s=state.sources.find(s=>s.id===b.closest('[data-source]')?.dataset.source)
   if(d.mode){setMode(d.mode);prompt.focus();return}
   if(d.version){switchVersion(d.version);return}
+  if(d.draft)return openDraft(byId(b.closest('[data-entry]').dataset.entry),d.draft,projectId)
   if(d.schedule){
    const x=byId(d.schedule)
    if(x?.status==='complete')window.dispatchEvent(new CustomEvent('harness-schedule',{detail:{projectId,prompt:x.prompt}}))
@@ -326,6 +330,10 @@ export async function creative(root,{project,account,showProject},composer,selec
    sources();setMode(kind);return
   }
   switch(d.do){
+   case 'cr-workflows':
+    workflows({projectId,state,prompt:prompt.value||currentItem()?.prompt||'',kind:kind==='auto'?currentItem()?.kind:kind,chosen:[...chosen],post,root,
+     update:(data,started)=>{state=data;if(started){setAttachment(null);if(data.items[0]?.status==='complete')current=data.items[0].id}redraw();schedule()}})
+    break
    case 'cr-youtube':openStudioUpload();break
    case 'cr-unattach':setAttachment(null);prompt.focus();break
    case 'cr-youtube-copy':{
