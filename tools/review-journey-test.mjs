@@ -18,8 +18,9 @@ test('local static journey and guided review playback',async t=>{
  await writeFile(join(cwd,'site','test.js'),`document.querySelector('button').onclick=()=>document.querySelector('p').textContent='Welcome'`)
  const modulePath=createRequire(import.meta.url).resolve('playwright-core')
  const runner=(await readFile(new URL('../review_journey.cjs',import.meta.url),'utf8'))
-   .replace("require('playwright')",'require('+JSON.stringify(modulePath)+')')
-   .replace('launch({headless:true})',"launch({channel:'chrome',headless:true})")
+   .replace(/require\(\s*['"]playwright['"]\s*\)/,()=>'require('+JSON.stringify(modulePath)+')')
+   .replace(/launch\(\s*\{\s*headless:\s*true\s*\}\s*\)/,"launch({channel:'chrome',headless:true})")
+ assert.ok(runner.includes(JSON.stringify(modulePath)) && runner.includes("channel:'chrome'"))
  const journey={page:'index.html',steps:['click #next','expect Welcome'],record:true}
  const run=async extra=>JSON.parse((await promisify(execFile)(process.execPath,['-e',runner,JSON.stringify({...journey,...extra})],{cwd,timeout:20000,maxBuffer:2300000})).stdout)
  const evidence=await run({})
@@ -34,6 +35,7 @@ test('local static journey and guided review playback',async t=>{
  const unrecorded=await run({record:false})
  assert.equal(unrecorded.passed,true)
  assert.equal(unrecorded.frames.length,0)
+ await assert.rejects(run({record:'false'}),{code:1,stdout:''})
 
  const browser=await chromium.launch({channel:'chrome',headless:true})
  t.after(()=>browser.close())
