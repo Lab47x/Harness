@@ -32,6 +32,7 @@ type pairedTab struct {
 	selection string
 	login     string
 	grant     previewGrant
+	studio    studioPermission
 }
 type fillReply struct {
 	Request string
@@ -75,6 +76,9 @@ func (b *browserBridge) disconnect(id string) {
 	if t := b.tabs[id]; t != nil {
 		delete(b.tabs, id)
 		t.conn.Close()
+		t.mu.Lock()
+		t.clearStudioLocked()
+		t.mu.Unlock()
 	}
 	for key, invite := range b.invites {
 		if invite.id == id {
@@ -259,9 +263,10 @@ func (b *browserBridge) connect(w http.ResponseWriter, r *http.Request) {
 	}()
 	for {
 		var msg struct {
-			Action, Origin, Request, Text string
-			Report                        *layoutReport
-			OK                            bool
+			Action, Origin, Request, Text   string
+			Channel, State, VideoID, Reason string
+			Report                          *layoutReport
+			OK                              bool
 		}
 		c.SetReadDeadline(time.Now().Add(50 * time.Second))
 		if c.ReadJSON(&msg) != nil {
@@ -270,6 +275,10 @@ func (b *browserBridge) connect(w http.ResponseWriter, r *http.Request) {
 		switch msg.Action {
 		case "alive":
 			continue
+		case "studio-allow", "studio-revoke", "studio-reply":
+			if msg.Origin != origin || t.studioMessage(msg.Action, msg.Request, msg.Channel, studioResponse{msg.State, msg.VideoID, msg.Reason}) != nil {
+				return
+			}
 		case "allow", "revoke", "layout":
 			if msg.Origin != origin || len(msg.Request) > 80 || t.grantEvent(msg.Action, msg.Request, msg.OK, msg.Report) != nil {
 				return
@@ -305,7 +314,7 @@ func (b *browserBridge) connect(w http.ResponseWriter, r *http.Request) {
 
 func (t *pairedTab) fill(login, user, password string) error {
 	t.mu.Lock()
-	if t.login != "" {
+	if t.login != "" || t.studioAllowedLocked() {
 		t.mu.Unlock()
 		return errPair
 	}
@@ -423,6 +432,11 @@ func (a *App) registerBrowser(m *http.ServeMux) {
 				out["origin"] = t.origin
 				out["title"] = strings.SplitN(t.origin, "://", 2)[1]
 				out["selection"] = t.selection
+				if t.studioAllowedLocked() {
+					out["studioChannel"] = t.studio.channel
+					out["studioGrant"] = t.studio.id
+					out["studioUntil"] = t.studio.expires.UTC().Format(time.RFC3339)
+				}
 				if t.allowedLocked() {
 					out["automation"] = "true"
 					out["automationUntil"] = t.grant.until.UTC().Format(time.RFC3339)

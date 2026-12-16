@@ -1,8 +1,10 @@
-import {api,esc,icon,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate} from './ui.js'
+import {api,esc,icon,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate,activeStudioGrant} from './ui.js'
 
 const glyph={image:'image',video:'clapperboard',audio:'audio-lines',link:'globe',text:'file-text',auto:'sparkles'}
 const timecode=t=>[Math.floor(t/60),Math.floor(t%60)].map(x=>String(x).padStart(2,'0')).join(':')
 const types=[['auto','Auto'],['video','Video'],['image','Image'],['text','Brief']]
+const uploadable=x=>x?.kind==='video'&&x.status==='complete'&&!x.needsReview&&(!x.youtubeStatus||x.youtubeStatus==='blocked')
+const studioLink=url=>/^https:\/\/(?:(?:www\.)?youtube\.com\/watch\?v=|youtu\.be\/)[A-Za-z0-9_-]{11}$/.test(url||'')
 const playback=(item,kind=item.kind)=>kind==='image'?`<img src="${esc(item.url)}" alt="${esc(item.title||item.name||'Image preview')}">`:
  kind==='audio'?`<audio controls preload="metadata" src="${esc(item.url)}"></audio>`:
  `<video controls playsinline preload="metadata" ${item.thumbnail?'poster="'+esc(item.thumbnail)+'"':''} src="${esc(item.url)}"></video>`
@@ -10,11 +12,11 @@ const playback=(item,kind=item.kind)=>kind==='image'?`<img src="${esc(item.url)}
 export async function creative(root,{project,account,showProject},composer,selected){
  const projectId=project.id,endpoint='/api/media',read=()=>api(endpoint+'?projectId='+encodeURIComponent(projectId))
  const post=params=>api(endpoint,{projectId,...params})
- let state=await read(),timer,current='',lastPreview='',kind='auto',playhead=0
+ let state=await read(),timer,current='',lastPreview='',kind='auto',playhead=0,attach=null
  if(!root.isConnected)return
  const chosen=new Set()
  const versions=()=>state.items.filter(x=>x.status==='complete')
- const active=()=>state.items.find(x=>x.status==='running')
+ const active=()=>state.items.find(x=>x.status==='running'||x.youtubeStatus==='uploading')
  const currentItem=()=>versions().find(x=>x.id===current)
  const byId=id=>state.items.find(x=>x.id===id)
  const ordinal=id=>versions().length-versions().findIndex(x=>x.id===id)
@@ -33,9 +35,9 @@ export async function creative(root,{project,account,showProject},composer,selec
   <div class="cr-sources" aria-label="Project sources"></div>
  </section>
  <section class="cr-right" aria-label="Creative conversation">
-  <div class="cr-head"><img src="/mark.svg" width="20" alt=""><strong>Orchestrator</strong><span class="cr-spacer"></span>${ib('Image model and key','settings-2','cr-settings')}</div>
+  <div class="cr-head"><img src="/mark.svg" width="20" alt=""><strong>Orchestrator</strong><span class="cr-spacer"></span>${btn('YouTube','upload','cr-youtube','btn sm cr-youtube')}${ib('Image model and key','settings-2','cr-settings')}</div>
   <div class="cr-log" role="log" aria-live="polite"></div>
-  <div class="cr-compose"><div class="cr-modes"></div><div class="cr-input"></div></div>
+  <div class="cr-compose"><div class="cr-modes"></div><div class="cr-attached" role="status" hidden></div><div class="cr-input"></div></div>
  </section></div>`
  const el=q=>$(q,root)
  const input=composer('Describe an edit or ask for a new version…',async prompt=>{
@@ -44,7 +46,17 @@ export async function creative(root,{project,account,showProject},composer,selec
   const sourceIds=[...chosen].filter(id=>state.sources.some(s=>s.id===id))
   const player=el('.cr-preview video')
   if(player){player.pause();playhead=player.currentTime||0}
-  const next=await post({prompt,kind,sourceIds,parentId:current,fresh:!current,playhead})
+  const request={prompt,kind,sourceIds,parentId:current,fresh:!current,playhead}
+  if(attach){
+   const approval=attach
+   const grant=await studioGrant()
+   if(!root.isConnected||attach!==approval)throw Error('The upload request changed. Review the task before sending.')
+   setAttachment(null)
+   if(kind!=='video'||!sameGrant(grant,approval))throw Error('The Studio channel or permission changed. Open YouTube to approve a new upload.')
+   request.youtube=approval.target
+   request.studioGrant=approval.id
+  }
+  const next=await post(request)
   if(!root.isConnected)return
   state=next
   if(state.items[0]?.status==='complete')current=state.items[0].id
@@ -53,6 +65,7 @@ export async function creative(root,{project,account,showProject},composer,selec
  $('.cr-input',root).append(input)
  const prompt=$('textarea',input)
  function setMode(next){
+  if(next!=='video')setAttachment(null)
   kind=next;input.dataset.directImage=String(kind==='image')
   prompt.placeholder=kind==='image'?'Describe the image or what to change…':kind==='text'?'Describe the brief or ask about your sources…':current?'Describe an edit or ask for a new version…':'Describe what you want to make…'
   el('.cr-modes').innerHTML=types.map(([k,v])=>`<button data-mode="${k}" aria-pressed="${kind===k}">${icon(glyph[k],14)}${v}</button>`).join('')+`<span class="cr-time"></span>`
@@ -100,6 +113,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   }
  }
  function switchVersion(id){
+  setAttachment(null)
   current=id;playhead=currentItem()?.playhead||0
   setMode(currentItem()?.kind==='image'?'image':'auto')
   preview();conversation()
@@ -126,32 +140,142 @@ export async function creative(root,{project,account,showProject},composer,selec
   log.innerHTML=items.length?[...items].reverse().map(x=>`<article data-entry="${esc(x.id)}" class="cr-entry">
    <p class="cr-you">${esc(x.prompt)}</p>
    <div class="cr-response"><div><small>${shortDate(x.createdAt)}${x.playhead?' · '+timecode(x.playhead):''}</small></div>
-   ${x.status==='running'?`<div class="cr-working">${icon('loader-circle',15)}Preparing your version…${btn('Stop','','cr-stop','btn sm')}</div>`:x.status==='complete'?
+   ${x.status==='running'?`<div class="cr-working">${icon('loader-circle',15)}${x.youtube?'Rendering for YouTube · Unlisted…':'Preparing your version…'}${btn('Stop','','cr-stop','btn sm')}</div>`:x.status==='complete'?
     `<p>${esc(x.kind==='text'?x.title||'Your brief is ready.':x.answer||'Ready to preview.')}</p>
      ${x.memoryError?`<p class="hint">${esc(x.memoryError)}</p>`:""}<div class="cr-version-tools"><button class="cr-jump" data-version="${esc(x.id)}" aria-pressed="${x.id===current}">${icon(glyph[x.kind],15)}Version ${ordinal(x.id)}${icon(x.id===current?'check':'arrow-up-right',14)}</button>
-     <button data-schedule="${esc(x.id)}" title="Schedule this prompt">${icon('calendar-clock',14)}Schedule prompt</button></div>`:
+     <button data-schedule="${esc(x.id)}" title="Schedule this prompt">${icon('calendar-clock',14)}Schedule prompt</button></div>${uploadStatus(x)}`:
     `<p>${esc(x.error||'Task stopped.')}</p><button class="link" data-retry="${esc(x.id)}">Edit request</button>`}</div>
    </article>`).join(''):`<div class="cr-intro"><h3>Start with an idea</h3><p>Add your sources or describe a new image. You can ask for changes at any point in a preview.</p>
     ${[['video','Edit a short video'],['image','Create an image'],['text','Write a creative brief']].map(([k,v])=>`<button data-suggest="${k}">${icon(glyph[k],17)}${v}${icon('arrow-up-right',14)}</button>`).join('')}</div>`
-  const entry=current&&el('[data-entry="'+CSS.escape(current)+'"]')
-  if(entry&&!active()&&current===selected)entry.scrollIntoView({block:'nearest'})
+  const focus=active()?.id||current,entry=focus&&el('[data-entry="'+CSS.escape(focus)+'"]')
+  if(entry&&(active()||current===selected||currentItem()?.youtubeStatus))entry.scrollIntoView({block:'nearest'})
   else log.scrollTop=log.scrollHeight
  }
- function redraw(){sources();preview();conversation();setMode(kind)}
+ function redraw(){
+  el('[data-do=cr-youtube]').disabled=!!active()
+  sources();preview();conversation();setMode(kind)
+ }
  function schedule(){
   clearTimeout(timer)
   if(!active()||!root.isConnected)return
   timer=setTimeout(async()=>{
    if(!root.isConnected)return
-   const id=active()?.id
+   const last=active(),id=last?.id
    try{
-    state=await read()
-    if(!root.isConnected)return
-    if(byId(id)?.status==='complete'){current=id;playhead=byId(id).playhead||0;if(byId(id).kind==='image')kind='image'}
-    if(!active())redraw()
+    const fresh=await read()
+    if(!root.isConnected||active()?.id!==id)return
+    state=fresh
+    const item=byId(id)
+    if(item?.status==='complete'&&last.status==='running'){current=id;playhead=item.playhead||0;if(item.kind==='image')kind='image'}
+    if(!active()||item?.status!==last.status||item?.youtubeStatus!==last.youtubeStatus)redraw()
+    else if(item?.youtubeMessage!==last.youtubeMessage)conversation()
    }catch(e){toast(e.message)}
    schedule()
   },1300)
+ }
+ function uploadStatus(x){
+  const {youtubeStatus:status,youtubeMessage:message,youtubeUrl:link}=x
+  if(!status)return ''
+  const target=x.youtube?.channel?`<small>${esc(x.youtube.channel)}</small>`:''
+  if(status==='uploading')return `<div class="cr-studio-report"><div class="cr-working">${icon('loader-circle',15)}Uploading as Unlisted…${btn('Stop','','cr-stop','btn sm')}</div>${target}${message?`<p>${esc(message)}</p>`:''}</div>`
+  if(status==='saved')return `<div class="cr-studio-report"><strong>${icon('circle-check',15)} Saved as Unlisted</strong>${target}
+    ${studioLink(link)?`<div class="cr-studio-result"><input aria-label="Unlisted video link" value="${esc(link)}" readonly>${ib('Copy video link','copy','cr-youtube-copy')}</div>`:'<p>Check the video link in YouTube Studio.</p>'}</div>`
+  if(status==='blocked'||status==='uncertain')return `<div class="cr-studio-report cr-studio-issue">
+   <strong>${status==='uncertain'?'Check YouTube Studio':'Upload blocked'}</strong>${target}
+   ${message?`<p>${esc(message)}</p>`:''}
+   ${status==='uncertain'?'<p>Check the channel before taking further action. Uploading this version again is disabled to avoid duplicates.</p>':''}</div>`
+  return ''
+ }
+ function setAttachment(value){
+  attach=value
+  const banner=el('.cr-attached')
+  banner.hidden=!value
+  banner.innerHTML=value?`<div><strong>YouTube · Unlisted after render</strong><small>${esc(value.target.channel)}</small></div>${ib('Cancel automatic upload','x','cr-unattach')}`:''
+ }
+ function studioGrant(){return activeStudioGrant(projectId)}
+ function sameGrant(grant,approval){
+  return grant&&grant.channel===approval.target.channel&&grant.id===approval.id
+ }
+ function openStudioUpload(){
+  if(active())return
+  const item=currentItem(),existing=uploadable(item)
+  const m=modal('Upload to YouTube',`<p class="hint">Use this only if you have YouTube’s permission to automate Studio.</p><div class="cr-studio" data-no-voice></div>`,490)
+  const panel=$('.cr-studio',m)
+  const visible=()=>panel.isConnected&&root.isConnected&&m.open
+  const unavailable=message=>{
+   panel.innerHTML=`<p>${esc(message)}</p>
+    <ol><li>Open the YouTube Studio dashboard in English in your signed-in Chrome or Edge tab. Check the channel.</li>
+    <li>In Harness, choose <strong>Browser</strong> and create a pairing code for this project. Enter the code in the Harness extension on the Studio tab.</li>
+    <li>Choose <strong>Allow Unlisted uploads</strong> in the extension and grant the requested permission. Keep that tab open.</li></ol>
+    <footer class="actions">${btn('Check again','refresh-cw','cr-studio-check')}${btn('Open Browser','globe','cr-studio-browser','btn primary')}</footer>`
+   $('[data-do=cr-studio-check]',panel).onclick=check
+   $('[data-do=cr-studio-browser]',panel).onclick=()=>{closeModal();$('.appbar [data-do=browser]')?.click()}
+  }
+  const check=async()=>{
+   panel.innerHTML='<p class="hint" role="status">Checking the paired Studio channel…</p>'
+   let grant
+   try{grant=await studioGrant()}catch(err){if(visible())unavailable(err.message);return}
+   if(!visible())return
+   if(!grant){unavailable('Pair your Studio tab to enable Unlisted uploads.');return}
+   const choices=existing?[[item.id,'Version '+ordinal(item.id)+' · '+(item.title||'Selected video')]]:[]
+   choices.push(['next','Next video I send for rendering'])
+   const declaration=(name,label)=>`<label class="field">${label}<select name="${name}" required>
+    <option value="" selected disabled>Choose an answer</option><option value="yes">Yes</option><option value="no">No</option>
+   </select></label>`
+   panel.innerHTML=`<form>
+    <div class="cr-target"><strong>YouTube Studio · Unlisted</strong><code>${esc(grant.channel)}</code>
+     <span class="hint">Permission expires ${shortDate(grant.until)}</span></div>
+    ${!existing&&item?.kind==='video'?`<p class="hint">${item.youtubeStatus==='saved'?'This version is already on YouTube.':item.youtubeStatus==='uncertain'?'This upload could not be verified. Check Studio before creating another version.':'This version cannot be uploaded. Check the sources and render it again.'}</p>`:''}
+    <label class="field">Video<select name="video">${options(choices,existing&&!attach?item.id:'next')}</select></label>
+    <p data-studio-plan class="hint"></p>
+    ${declaration('kids','Is this video made for kids?')}
+    ${declaration('altered','Does this video require the altered or synthetic content disclosure?')}
+    <p class="hint">Up to 256 MiB. Harness will use your signed-in tab and save the video as Unlisted. Anyone with the link can watch it.</p>
+    ${foot('Upload as Unlisted')}
+   </form>`
+   const f=$('form',panel),field=f.elements,submit=$('[type=submit]',f)
+   field.video.onchange=()=>{
+    const next=field.video.value==='next'
+    field.kids.value=field.altered.value=''
+    $('[data-studio-plan]',f).textContent=next?'Sending your next video task will also upload its result and generated details without another prompt.':'Harness will use the saved video details. To change them first, cancel and choose Prepare post.'
+    submit.textContent=next?'Attach to next video':'Upload as Unlisted'
+   }
+   field.video.onchange()
+   f.onsubmit=async e=>{
+    e.preventDefault()
+    if(submit.disabled||!f.reportValidity())return
+    const next=field.video.value==='next'
+    const target={channel:grant.channel,kids:field.kids.value==='yes',altered:field.altered.value==='yes'}
+    const approval={target,id:grant.id}
+    const controls=[submit,field.video,field.kids,field.altered]
+    controls.forEach(c=>c.disabled=true)
+    try{
+     const latest=await studioGrant()
+     if(!visible()||!f.isConnected)return
+     if(!sameGrant(latest,approval)){
+      setAttachment(null)
+      unavailable('The channel or permission changed. Check the Studio tab and choose the video again.')
+      return
+     }
+     if(active())throw Error('Wait for the current task to finish first.')
+     if(next){
+      setMode('video');setAttachment(approval);closeModal();prompt.focus()
+      return
+     }
+     if(!existing||current!==item.id||!uploadable(currentItem()))throw Error('Select the finished video again.')
+     setAttachment(null)
+     closeModal()
+     try{state=await post({action:'youtube',itemId:item.id,youtube:target,studioGrant:grant.id})}
+     catch(err){
+      state=await read()
+      if(root.isConnected){redraw();schedule()}
+      throw err
+     }
+     if(root.isConnected){redraw();schedule()}
+    }finally{controls.forEach(c=>c.disabled=false)}
+   }
+  }
+  check()
  }
  function imageSettings(){
   const m=modal('Image generation',`<form data-sensitive>${fields('OpenAI image model','imageModel',state.imageModel)}
@@ -190,6 +314,7 @@ export async function creative(root,{project,account,showProject},composer,selec
    return
   }
   if(d.retry||d.suggest){
+   setAttachment(null)
    const item=byId(d.retry)
    setMode(item?.kind||d.suggest||'auto')
    prompt.value=item?.prompt||({video:'Edit the supplied footage into a short video about ',image:'Create an image of ',text:'Write a creative brief using my references for '})[kind]
@@ -201,6 +326,16 @@ export async function creative(root,{project,account,showProject},composer,selec
    sources();setMode(kind);return
   }
   switch(d.do){
+   case 'cr-youtube':openStudioUpload();break
+   case 'cr-unattach':setAttachment(null);prompt.focus();break
+   case 'cr-youtube-copy':{
+    const link=byId(b.closest('[data-entry]')?.dataset.entry)?.youtubeUrl
+    if(studioLink(link)){
+     try{await navigator.clipboard.writeText(link);toast('Video link copied')}
+     catch{const field=$('input',b.parentElement);field.select();toast('Use the copy shortcut to copy the link.')}
+    }
+    break
+   }
    case 'cr-add':showProject('creative',project);break
    case 'cr-refresh':state=await read();sources();setMode(kind);toast('Sources refreshed');break
    case 'cr-settings':imageSettings();break

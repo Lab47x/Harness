@@ -89,10 +89,7 @@ func handoffLink(destination, raw string) (string, error) {
 	return u.String(), nil
 }
 
-func (a *App) verifyHandoffMedia(ctx context.Context, p Project, x mediaItem) error {
-	if x.Kind == "text" && x.Path == "" {
-		return nil
-	}
+func (a *App) verifyMediaSources(p Project, x mediaItem) error {
 	if len(x.SourceIDs) > 0 {
 		sources := a.mediaSources(p)
 		for _, id := range x.SourceIDs {
@@ -100,6 +97,16 @@ func (a *App) verifyHandoffMedia(ctx context.Context, p Project, x mediaItem) er
 				return errors.New("source changed, make a fresh preview before handing off")
 			}
 		}
+	}
+	return nil
+}
+
+func (a *App) verifyHandoffMedia(ctx context.Context, p Project, x mediaItem) error {
+	if x.Kind == "text" && x.Path == "" {
+		return nil
+	}
+	if err := a.verifyMediaSources(p, x); err != nil {
+		return err
 	}
 	assets, err := a.mediaAssets(p.ID, &x)
 	if err != nil {

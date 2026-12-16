@@ -22,7 +22,7 @@ Keep the included `extension` folder in a stable location if you plan to pair br
 2. Choose **Orchestrator** below the input. Enable a signed-in CLI, an API or a local server. Set models, effort and fallback order for the orchestrator, threads and reviewer. All providers start disabled. For a first run, one provider can serve all roles.
 3. Try “Read the README and explain how to run the project.” Open a thread to inspect the result. Then ask for a change. Harness builds proposals on local branches from committed files. It leaves unsaved and uncommitted edits out of the task.
 4. Open **Pull requests** for the checks. The three required checks start enabled. Decide which findings, tests and confidence levels should block a merge in **Repository settings**. Only grant external permissions you intend to use. You make the merge decision.
-5. For a media task, switch to **Creative** and create a separate project. Choose a folder of clips, configure the creative project's model and ask for a cut. Pause the preview at the desired moment and describe a revision. Creative projects do not need Git.
+5. For a media task, switch to **Creative** and create a separate project. Choose a folder of clips, configure the creative project's model and ask for a cut. Pause the preview at the desired moment and describe a revision. For authorised YouTube Studio automation, choose [YouTube → Attach to next video](docs/media.md#upload-an-unlisted-video-through-your-browser) before sending the task.
 
 ## Guides
 
@@ -43,7 +43,7 @@ Keep the included `extension` folder in a stable location if you plan to pair br
 - Password imports use plaintext CSV exports. Keep exports out of project folders. Remove them after verifying the import. Never paste credentials into a task, a memory note or a skill.
 - Project records, transcripts, review data, media and local browser profiles are separate from the encrypted credential vault. They can contain sensitive information. Protect the device and backups. Model requests may include repository text, conversation history, research and approved skills. Automatic filtering cannot recognise every secret.
 - **Local models only** restricts model routing. Enabling Git host operations, browsing the public skills catalogue, importing an online resource and downloading a speech model are separate network choices.
-- Uploading and publishing are controlled by the user in the signed-in browser. Harness prepares the assets and copy. It cannot verify a platform's actual account, visibility or successful upload independently. Agents cannot take unrestricted control of a signed-in browser.
+- YouTube Studio uploads require a separate, time-limited grant for an exact channel on the paired browser tab. The beta supports Unlisted only. Anyone with the link can watch. The browser adapter was tested with simulated Studio pages. Check the result on the channel. Other destinations and public uploads remain manual.
 
 ## Build and test from source
 
@@ -60,6 +60,7 @@ The archive appears in `dist/`. Run `Harness -verify-ui` using the packaged exec
 npm ci --ignore-scripts
 npm run assets
 npm test
+npm run test:studio
 npm run test:ui
 ```
 

@@ -135,7 +135,7 @@ function composer(label,onSend){
   if(!t.value.trim())return t.focus()
   if(c.dataset.directImage!=='true'&&!prov?.providers.some(x=>x.enabled&&!x.roles?.orchestrator?.disabled)){toast('Choose an orchestrator model to run this task.');return go('models',true)}
   send.disabled=true
-  try{await onSend(t.value.trim());draft='';t.value=''}finally{send.disabled=false}
+  try{await onSend(t.value.trim());draft='';t.value=''}catch(err){toast(err.message||'Could not send task')}finally{send.disabled=false}
  }
  return c
 }

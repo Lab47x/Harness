@@ -107,7 +107,7 @@ An early desktop test should open the same origin under two different project pr
 
 The [coding guide](models.md) covers ranked fallback, request caps and isolated Git changes. The [project guide](projects.md) covers scopes, memory, skills and scheduling. A single local process remains alive for background work when requested. Personal skill files are discovered locally. Importing a skill loads its instructions and omits executable scripts.
 
-The [browser](accounts.md) pairs individual documents. Users can share a previewed excerpt and grant time-limited structural inspection and scrolling on a local page. The [creative workflow](media.md) prepares output and hands control to the user in a signed-in browser. Unattended social uploads, automatic account verification and arbitrary site control are outside the current implementation. The [review guide](reviews.md) describes host permissions, review evidence and the limits of the Greptile comparison.
+The [browser](accounts.md) pairs individual documents. Users can share a previewed excerpt and grant time-limited structural inspection and scrolling on a local page. The [creative workflow](media.md) can upload Unlisted videos through the signed-in Studio dashboard with a separate grant. Public posts and other destinations use a manual handoff. General browser control and automatic sign-in remain outside this build. The [review guide](reviews.md) describes host permissions, review evidence and the limits of the Greptile comparison.
 
 ## Cases to test against the design
 

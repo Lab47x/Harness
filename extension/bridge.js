@@ -1,13 +1,38 @@
 importScripts('page.js')
+importScripts('studio.js')
 
 const peers = new Map()
 const localHost = host => /^(localhost|127(?:\.\d+){3}|\[::1\])$/.test(host)
 const codePattern = /^([1-9]\d{3,4})\.([A-Z2-7]{52})$/
 const expired = 'The page changed. Request a fresh code and pair this tab again.'
 const stopped = 'Disconnected. Your browser stays signed in.'
+const studioOrigin = 'https://studio.youtube.com'
+const studioTTL = 4*60*60*1000
+const studioID = value => typeof value==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value)
+const studioChannel = url => url.origin===studioOrigin && !url.username && !url.password && !url.search && !url.hash ?
+  url.pathname.match(/^\/channel\/(UC[a-zA-Z0-9_-]{22})\/?$/)?.[1] : undefined
+
+// Studio can update history twice without replacing the dashboard document.
+// The dialog route is never eligible for pairing, a probe or an idle grant.
+function studioRoute(peer,url) {
+  const session=peer.studio
+  if (!peer.channel || url.origin!==studioOrigin || url.username || url.password || url.hash) return false
+  if (studioChannel(url)===peer.channel) return true
+  if (!session?.job || Date.now()>=session.until ||
+      url.pathname!=='/channel/'+peer.channel+'/videos/upload') return false
+  const match=url.search.match(/^\?d=ud(?:&udvid=([\w-]{11}))?$/)
+  if (!match) return false
+  if (match[1]) {
+    if (session.busy!=='stage' && session.phase!=='advance') return false
+    if (session.draft && session.draft!==match[1]) return false
+    session.draft=match[1]
+  }
+  return true
+}
 
 function unpair(id,peer=peers.get(id)) {
   if (!peer || peer !== peers.get(id)) return
+  if (peer.studio) revokeStudio(id,peer,false)
   peers.delete(id)
   clearInterval(peer.timer)
   clearTimeout(peer.expiry)
@@ -17,7 +42,13 @@ function unpair(id,peer=peers.get(id)) {
   chrome.action.setBadgeText({tabId:id,text:''}).catch(()=>{})
 }
 chrome.tabs.onUpdated.addListener((id,info)=>{
-  if (info.status === 'loading' || info.url || info.discarded) unpair(id)
+  if (info.status==='loading' || info.discarded) return unpair(id)
+  if (!info.url) return
+  const peer=peers.get(id)
+  try {
+    if (peer?.studio?.job && studioRoute(peer,new URL(info.url))) return
+  } catch {}
+  unpair(id,peer)
 })
 chrome.tabs.onRemoved.addListener(id=>unpair(id))
 chrome.tabs.onReplaced.addListener((added,removed)=>unpair(removed))
@@ -40,11 +71,127 @@ async function run(id,peer,func,...args) {
     const grant=args.pop()
     if (peer.private || (grant ? peer.grant!==grant || args[2]!==peer.until : args[1]!=='inspect')) throw Error()
   }
+  if (func===studioStep) {
+    const [channel,job,operation,,until]=args
+    const session=peer.studio
+    if (peer.private || !channel || peer.channel!==channel || !studioRoute(peer,url) ||
+        Date.now()>=until || (operation==='probe' ? session || job!=='' :
+          !session || session.job!==job || session.until!==until || session.busy!==operation)) throw Error()
+  }
   const [result]=await chrome.scripting.executeScript({
     target:{tabId:id,documentIds:[peer.doc]},world:'ISOLATED',func,args
   })
   if (peers.get(id)!==peer || result?.frameId!==0 || result.documentId!==peer.doc) throw Error()
   return result.result
+}
+
+// Always target the previously paired document, even if a different tab is
+// now active. Teardown can only discard the isolated transfer buffers.
+function revokeStudio(id,peer,notify=true) {
+  const session=peer.studio
+  peer.studio=null
+  if (session) {
+    clearTimeout(session.timer)
+    if (session.job) {
+      chrome.scripting.executeScript({
+        target:{tabId:id,documentIds:[peer.doc]},world:'ISOLATED',func:studioStep,
+        args:[peer.channel,session.job,'abort',{}]
+      }).catch(()=>{})
+    }
+  }
+  if (peer.pending?.kind==='studio-allow') {
+    peer.pending.resolve({error:'Studio access was cancelled.'})
+    peer.pending=null
+  }
+  if (notify && peer.socket.readyState===1)
+    peer.socket.send(JSON.stringify({action:'studio-revoke',origin:peer.origin}))
+  if (peers.get(id)===peer)
+    chrome.action.setBadgeText({tabId:id,text:'ON'}).catch(()=>{})
+}
+
+async function allowStudio(id,peer,channel,authorised) {
+  if (authorised!==true || !channel || channel!==peer.channel || peer.origin!==studioOrigin ||
+      peer.studio || peer.pending || peer.private) return {error:'Confirm permission and the exact Studio channel first.'}
+  const result=await run(id,peer,studioStep,channel,'','probe',{},Date.now()+5000)
+  if (result?.state!=='ok' || peer.private || peer.pending || peer.studio)
+    return {error:'Use the English channel dashboard. Finish any sign-in or open upload first.'}
+  peer.preview=null
+  return new Promise(resolve=>{
+    const request=crypto.randomUUID()
+    peer.pending={request,kind:'studio-allow',resolve,at:Date.now()}
+    peer.socket.send(JSON.stringify({action:'studio-allow',origin:peer.origin,channel,request}))
+    setTimeout(()=>{
+      if (peer.pending?.request===request) revokeStudio(id,peer)
+    },5000)
+  })
+}
+
+function studioAllowed(id,peer,msg) {
+  const pending=peer.pending
+  if (pending?.kind!=='studio-allow' || pending.request!==msg.request) return
+  if (!peer.channel || peer.private || msg.ok!==true || msg.channel!==peer.channel ||
+      !Number.isSafeInteger(msg.until) || Date.now()>=msg.until ||
+      (msg.origin!==undefined && msg.origin!==peer.origin)) return revokeStudio(id,peer)
+  const until=Math.min(msg.until,pending.at+studioTTL)
+  const session=peer.studio={until,grant:pending.request,used:new Set()}
+  session.timer=setTimeout(()=>{if(peer.studio===session)revokeStudio(id,peer)},until-Date.now())
+  peer.pending=null
+  chrome.action.setBadgeText({tabId:id,text:'YT'}).catch(()=>{})
+  pending.resolve(status(peer))
+}
+
+async function studioRequest(id,peer,msg) {
+  const {operation,grant,channel,request,job,payload}=msg
+  const session=peer.studio
+  const reply=(state,reason,videoId)=>{
+    if (studioID(request) && peer.socket.readyState===1 && peers.get(id)===peer)
+      peer.socket.send(JSON.stringify({action:'studio-reply',origin:peer.origin,request,state,reason,videoId}))
+  }
+  const block=reason=>{
+    reply('blocked',reason)
+    if (session && session===peer.studio) revokeStudio(id,peer)
+  }
+  const valid=()=>session && session===peer.studio && !peer.private &&
+    peer.origin===studioOrigin && msg.origin===peer.origin && peer.channel===channel &&
+    session.grant===grant && Date.now()<session.until && peers.get(id)===peer
+  if (!valid() || !studioID(job) || !studioID(request) || !payload || typeof payload!=='object' ||
+      Array.isArray(payload) || !['start','chunk','stage','advance','abort'].includes(operation) ||
+      (msg.visibility!==undefined && msg.visibility!=='Unlisted') ||
+      (['start','stage','advance'].includes(operation) && payload.visibility!=='Unlisted') ||
+      (payload.visibility!==undefined && payload.visibility!=='Unlisted'))
+    return block('Studio access or upload settings changed.')
+
+  if (operation==='start' && !session.job && !session.used.has(job)) {
+    session.job=job
+    session.draft=null
+    session.used.add(job)
+    session.phase='start'
+  }
+  if (session.job!==job || (operation!=='abort' &&
+      (session.busy || !(operation===session.phase || (session.phase==='chunk' && operation==='stage')))))
+    return block('Unexpected Studio operation or upload identifier.')
+  session.busy=operation
+  let result
+  try {result=await run(id,peer,studioStep,channel,job,operation,payload,session.until)} catch {}
+  if (!valid() || session.busy!==operation || session.job!==job) return
+  session.busy=null
+  if (result?.state==='blocked')
+    return block(typeof result.reason==='string' ? result.reason.slice(0,180) : 'Check the draft in Studio.')
+  if (result?.state==='saved' && operation==='advance' &&
+      typeof result.videoId==='string' && /^[\w-]{11}$/.test(result.videoId)) {
+    if (session.draft && session.draft!==result.videoId) return block('Studio draft and receipt differ.')
+    session.job=null
+    session.phase=null
+    return reply('saved',undefined,result.videoId)
+  }
+  if (result?.state==='working' && (operation==='start' || operation==='advance')) return reply('working')
+  if (result?.state!=='ok' || operation==='advance')
+    return block('Cannot verify this upload step. Check the Studio tab.')
+  if (operation==='abort') {
+    session.job=null
+    session.phase=null
+  } else session.phase=operation==='stage'?'advance':'chunk'
+  reply('ok')
 }
 
 function revoke(id,peer,notify=true) {
@@ -74,13 +221,14 @@ async function localRequest(id,peer,msg) {
 function status(peer) {
   if (!peer?.active) return {paired:false}
   return {paired:true,automation:!!peer.grant&&peer.until>Date.now(),project:peer.project,origin:peer.origin,private:peer.private,
+    channel:peer.channel,studioUntil:peer.studio?.until,uploading:!!peer.studio?.job,
     local:localHost(new URL(peer.origin).hostname)}
 }
 
 async function pair(id,code) {
   const match=codePattern.exec(code)
   if (!match || Number(match[1])>65535) return {error:'Paste a valid code from the project browser.'}
-  const {origin}=await currentTab(id)
+  const url=await currentTab(id), {origin}=url
   const [probe]=await chrome.scripting.executeScript({
     target:{tabId:id,frameIds:[0]},world:'ISOLATED',func:identifyPage
   })
@@ -88,7 +236,7 @@ async function pair(id,code) {
   unpair(id)
   return new Promise(resolve=>{
     const socket=new WebSocket('ws://127.0.0.1:'+match[1]+'/pair')
-    const peer={socket,origin,doc:probe.documentId,active:false,connect:resolve}
+    const peer={socket,origin,channel:studioChannel(url),doc:probe.documentId,active:false,connect:resolve}
     peers.set(id,peer)
     const timeout=setTimeout(()=>{if(!peer.active)unpair(id,peer)},6500)
     socket.onclose=()=>{clearTimeout(timeout);unpair(id,peer)}
@@ -97,6 +245,7 @@ async function pair(id,code) {
       if (peers.get(id)!==peer) return
       let msg
       try {msg=JSON.parse(event.data)} catch {unpair(id,peer);return}
+      if (!msg||typeof msg!=='object')return unpair(id,peer)
       if (!peer.active) {
         if (msg.action!=='connected' || msg.origin!==origin || typeof msg.project!=='string') return unpair(id,peer)
         clearTimeout(timeout)
@@ -110,6 +259,8 @@ async function pair(id,code) {
         resolve(status(peer))
         return
       }
+      if (msg.action==='studio-allowed') return studioAllowed(id,peer,msg)
+      if (msg.action==='studio') return studioRequest(id,peer,msg)
       if (msg.action==='local') return localRequest(id,peer,msg)
       if (msg.action==='revoked') return revoke(id,peer,false)
       if (msg.action==='allowed') {
@@ -124,7 +275,7 @@ async function pair(id,code) {
         peer.pending=null
         return
       }
-      if (msg.action==='shared' && peer.pending?.request===msg.request) {
+      if (msg.action==='shared' && peer.pending?.kind==='share' && peer.pending.request===msg.request) {
         peer.pending.resolve(msg.ok ? {message:'Shared. Review it in the project browser.'} :
           {error:'Nothing shared. Select a shorter, non-sensitive passage.'})
         peer.pending=null
@@ -132,7 +283,7 @@ async function pair(id,code) {
       }
       // Text reads require clicks in the extension popup. The host
       // may request exactly one private sign-in, then this document is sealed.
-      if (msg.action!=='fill' || peer.private || msg.origin!==origin || !origin.startsWith('https://') ||
+      if (msg.action!=='fill' || peer.private || peer.studio || peer.pending || msg.origin!==origin || !origin.startsWith('https://') ||
           !msg.request || typeof msg.username!=='string' || typeof msg.password!=='string') return unpair(id,peer)
       peer.private=true
       revoke(id,peer,false)
@@ -145,13 +296,27 @@ async function pair(id,code) {
   })
 }
 
-async function handle({id,kind,code,mode,previewId}) {
+async function handle({id,kind,code,mode,previewId,channel,authorised}) {
   if (!Number.isInteger(id)) throw Error()
   if (kind==='pair') return pair(id,code)
   const peer=peers.get(id)
-  if (kind==='status') return status(peer)
+  if (kind==='status') {
+    if (peer?.channel) {
+      let valid=false
+      try {valid=studioRoute(peer,await currentTab(id))} catch {}
+      if (!valid) unpair(id,peer)
+      else if (peer.studio && peer.studio.until<=Date.now()) revokeStudio(id,peer)
+    }
+    return status(peers.get(id))
+  }
   if (kind==='stop') {unpair(id);return {message:stopped}}
+  if (kind==='studio-revoke' && (peer?.studio || peer?.pending?.kind==='studio-allow')) {
+    revokeStudio(id,peer)
+    return status(peer)
+  }
   if (!peer?.active || peer.private || peer.pending) return {error:expired}
+  if (kind==='studio-allow') return allowStudio(id,peer,channel,authorised)
+  if (peer.studio) return {error:'Revoke Studio access before sharing page text.'}
   if (kind==='revoke') {
     revoke(id,peer)
     return status(peer)
@@ -176,7 +341,7 @@ async function handle({id,kind,code,mode,previewId}) {
   if (kind==='preview') {
     peer.preview=null
     const text=await run(id,peer,previewPage,peer.origin,mode)
-    if (peer.private || typeof text!=='string' || !text) {
+    if (peer.private || peer.pending || peer.studio || typeof text!=='string' || !text) {
       return {error:'No shareable text. Choose visible text outside forms, private pages, codes and sign-in screens.'}
     }
     const previewId=crypto.randomUUID()
@@ -190,10 +355,11 @@ async function handle({id,kind,code,mode,previewId}) {
     if (!preview || preview.previewId!==previewId) return {error:'Preview expired. Review the text again.'}
     // Compare the exact text again so a stale approval cannot share new page content.
     const text=await run(id,peer,previewPage,peer.origin,preview.mode)
-    if (text!==preview.text || peer.private) return {error:'The page changed. Preview the selection again.'}
+    if (text!==preview.text || peer.private || peer.pending || peer.studio)
+      return {error:'The page changed. Preview the selection again.'}
     return new Promise(resolve=>{
       const request=crypto.randomUUID()
-      peer.pending={request,resolve}
+      peer.pending={request,kind:'share',resolve}
       peer.socket.send(JSON.stringify({action:'share',request,origin:peer.origin,text}))
       setTimeout(()=>{
         if (peer.pending?.request===request) {

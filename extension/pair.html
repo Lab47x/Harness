@@ -13,6 +13,10 @@
     #site { display: flex; align-items: center; gap: 7px; font-size: 12px; padding-bottom: 14px; margin-bottom: 15px; border-bottom: 1px solid #e4e4df }
     #site::before { content: ''; display: block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #e45632 }
     #project { font-weight: 600; color: #262724 }
+    #studio { padding-top: 2px; border-top: 1px solid #e4e4df }
+    #channel { display: block; font: 12px/1.6 ui-monospace,monospace; overflow-wrap: anywhere }
+    .consent { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 14px }
+    .consent input { flex: none; margin: 2px 0; padding: 0; width: 15px; height: 15px; accent-color: #262724 }
     button,input,pre { font: inherit; display: block; width: 100%; border: 1px solid #dfdfd8; border-radius: 8px; padding: 9px 12px; margin: 7px 0 }
     pre { max-height: 170px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f7f7f5; font-size: 12px }
     button { font-weight: 520; cursor: pointer; background: #fff; color: #262724 }
@@ -36,6 +40,24 @@
   </form>
   <section id="paired" hidden>
     <p>Connected to <bdi id="project"></bdi></p>
+    <section id="studio" hidden>
+      <h2>YouTube Studio · Unlisted only</h2>
+      <bdi id="channel"></bdi>
+      <p>Keep this English dashboard tab active on the intended channel. Anyone with an Unlisted link can watch and reshare it.</p>
+      <form id="studioGrant" autocomplete="off">
+        <p>Let this project upload approved videos, metadata and thumbnails automatically for up to four hours.</p>
+        <label class="consent">
+          <input id="permission" type="checkbox" required>
+          I have YouTube’s prior written permission for this automation or applicable law permits it.
+        </label>
+        <button type="submit" class="primary">Allow Unlisted uploads · 4 hours</button>
+      </form>
+      <div id="studioActive" hidden>
+        <p id="studioExpiry"></p>
+        <button id="studioRevoke">Revoke upload access</button>
+        <p>Revoking stops further steps. Check Studio for any existing upload or draft.</p>
+      </div>
+    </section>
     <section id="automation" hidden>
       <h2>Local preview access</h2>
       <p>Let this project inspect layout counts and scroll this tab up or down. No page text, clicks or form submissions.</p>

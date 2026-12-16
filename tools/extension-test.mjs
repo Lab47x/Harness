@@ -12,8 +12,9 @@ const tabId = 7
 
 function fixture(url='http://localhost:3000/preview') {
   const location = new URL(url)
-  const page = {text:'Demo heading', password:false, documentId:'document-1'}
+  const page = {text:'Demo heading', active:true, location, password:false, documentId:'document-1'}
   const window = {
+    isSecureContext:location.protocol==='https:',
     scrollY:0,
     scrollBy({top}) { this.scrollY = Math.max(0, this.scrollY + top) },
     getSelection:() => ({rangeCount:1, isCollapsed:false, getRangeAt:() => ({intersectsNode:() => true})})
@@ -23,7 +24,17 @@ function fixture(url='http://localhost:3000/preview') {
     hidden:false, body:{matches:() => false},
     documentElement:{scrollWidth:1200, clientWidth:1000, scrollHeight:2700},
     querySelector:selector => page.password && selector.includes('input[type=password]') ? {} : null,
-    querySelectorAll:selector => selector === 'h1' ? [{}] : [],
+    querySelectorAll:selector => {
+      if (page.dashboard && selector.includes('ytcp-navigation-drawer a[')) return [{
+        isConnected:true,closest:()=>null,getClientRects:()=>[{}],getBoundingClientRect:()=>({height:30}),
+        getAttribute:name=>name==='href'?location.pathname+'/videos':null
+      }]
+      if (selector.split(',').includes('#create-icon') && page.dashboard) return [{
+        id:'create-icon',innerText:'Create',isConnected:true,closest:()=>null,
+        getClientRects:()=>[{}],getBoundingClientRect:()=>({height:40})
+      }]
+      return selector === 'h1' ? [{}] : []
+    },
     createTreeWalker(body, flags, filter) {
       const nodes = [{nodeType:3, text:page.text}]
       return {nextNode() {
@@ -52,6 +63,7 @@ function fixture(url='http://localhost:3000/preview') {
   }
   const world = vm.createContext({
     window, document, location, Date:clock, innerHeight:900, innerWidth:1000,
+    getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'}),
     Node:{TEXT_NODE:3}, NodeFilter:{FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3}
   })
   const events = {}, sent = [], injections = []
@@ -64,14 +76,18 @@ function fixture(url='http://localhost:3000/preview') {
     runtime, action:{setBadgeText:async () => {}},
     tabs:{
       onUpdated:listener('update'), onRemoved:listener('remove'), onReplaced:listener('replace'),
-      get:async id => ({id,active:true,url:location.href})
+      get:async id => ({id,active:page.active,url:location.href})
     },
     scripting:{async executeScript({target,func,args=[],world:mode}) {
-      injections.push({id:target.tabId, doc:target.documentIds?.[0], mode, name:func.name})
+      injections.push({id:target.tabId, doc:target.documentIds?.[0], mode, name:func.name, args})
       if (target.documentIds && target.documentIds[0] !== page.documentId) throw Error('Document detached')
       // Chrome serializes the injected function without the worker's closures.
       const injected = vm.runInContext('(' + func.toString() + ')', world)
-      return [{frameId:0,documentId:page.documentId,result:injected(...args)}]
+      // The separate Chrome fixture covers the DOM wizard. Exercise the real
+      // probe here, then stand in for the wizard response at the boundary.
+      const result=func.name==='studioStep' && args[2]!=='probe' && page.step ?
+        await page.step(...args) : await injected(...args)
+      return [{frameId:0,documentId:page.documentId,result}]
     }}
   }
 
@@ -95,6 +111,10 @@ function fixture(url='http://localhost:3000/preview') {
         reply({action:'allowed',request:grant,ok:true,until:now+300000})
       }
       if (msg.action === 'share') reply({action:'shared',request:msg.request,ok:true})
+      if (msg.action==='studio-allow') {
+        grant=msg.request
+        reply({action:'studio-allowed',request:grant,ok:true,channel:msg.channel,until:now+18000000,...page.override})
+      }
     }
   }
   const worker = vm.createContext({
@@ -119,7 +139,11 @@ function fixture(url='http://localhost:3000/preview') {
   const request = (operation,extra={}) => socket.receive({
     action:'local',origin:location.origin,grant,request:'operation',operation,...extra
   })
-  return {events, page, window, sent, injections, pair, send, advance, request,
+  const studio=(operation,extra={})=>socket.receive({
+    action:'studio',operation,origin:location.origin,channel:location.pathname.split('/')[2],
+    job:'JOB_A',request:'REQ_'+(++serial),grant,payload:operation==='abort'?{}:{visibility:'Unlisted'},...extra
+  })
+  return {events, page, window, sent, injections, pair, send, advance, request, studio,
     receive:msg => socket.receive(msg), closed:() => socket.readyState === 3}
 }
 
@@ -244,4 +268,239 @@ test('a different document at the same origin cannot inherit the grant',async ()
   assert.equal(f.window.scrollY,0)
   assert.equal(f.sent.at(-1).action,'revoke')
   assert.equal((await f.send('status')).automation,false)
+})
+
+const channel='UC'+'A'.repeat(22)
+const dashboard='https://studio.youtube.com/channel/'+channel
+const allowStudio=f=>f.send('studio-allow',{authorised:true,channel})
+const studioReply=f=>f.sent.filter(msg=>msg.action==='studio-reply').at(-1)
+async function pairedStudio() {
+  const f=fixture(dashboard)
+  f.page.dashboard=true
+  f.page.step=async()=>({state:'ok'})
+  await f.pair()
+  const paired=await allowStudio(f)
+  assert.equal(paired.channel,channel)
+  assert.equal(paired.project,'Demo')
+  assert.equal(paired.studioUntil,1700000000000+14400000)
+  return f
+}
+
+test('Studio opt-in requires the exact dashboard, visible signed-in UI and explicit permission',async()=>{
+  for(const url of [dashboard+'/videos',dashboard+'/videos/upload?d=ud',dashboard+'a',dashboard+'?access=1',dashboard+'#signin',
+    'https://studio.youtube.com.example/channel/'+channel,'https://www.youtube.com/channel/'+channel]) {
+    const f=fixture(url)
+    await f.pair()
+    assert.equal((await f.send('status')).channel,undefined)
+    assert.ok((await allowStudio(f)).error)
+    assert.equal(f.injections.length,1)
+  }
+  const f=fixture(dashboard)
+  await f.pair()
+  await f.studio('start')
+  assert.equal(studioReply(f).state,'blocked')
+  assert.ok((await f.send('studio-allow',{channel})).error)
+  assert.ok((await f.send('studio-allow',{authorised:true,channel:'UC'+'B'.repeat(22)})).error)
+  assert.equal(f.injections.length,1)
+  assert.ok((await allowStudio(f)).error)
+  f.page.dashboard=true
+  f.page.password=true
+  assert.ok((await allowStudio(f)).error)
+  assert.equal(f.sent.filter(msg=>msg.action==='studio-allow').length,0)
+  f.page.password=false
+  f.page.override={channel:'UC'+'B'.repeat(22)}
+  assert.ok((await allowStudio(f)).error)
+  assert.equal(f.sent.at(-1).action,'studio-revoke')
+  f.page.location.pathname='/channel/UC'+'B'.repeat(22)
+  assert.equal((await f.send('status')).paired,false)
+  assert.equal(f.closed(),true)
+})
+
+test('Studio bridge binds the exact grant, origin, channel, upload and visibility',async()=>{
+  for(const change of [
+    {origin:'https://youtube.com'},{channel:'UC'+'B'.repeat(22)},{grant:'other'},
+    {payload:{visibility:'Public'}},{payload:{}},{visibility:'Private'},
+    {operation:'publish'},{operation:'click'},{operation:'stage'},{job:'../arbitrary'}
+  ]) {
+    const f=await pairedStudio()
+    await f.studio('start',change)
+    assert.equal(studioReply(f).state,'blocked')
+    assert.equal(f.injections.length,2)
+    assert.equal(f.sent.at(-1).action,'studio-revoke')
+  }
+  const f=await pairedStudio()
+  await f.studio('start')
+  assert.equal(studioReply(f).state,'ok')
+  await f.studio('start',{job:'JOB_B'})
+  assert.equal(studioReply(f).state,'blocked')
+  assert.equal(f.injections.at(-1).args[1],'JOB_A')
+  assert.equal(f.injections.at(-1).args[2],'abort')
+})
+
+const uploadRoute=dashboard+'/videos/upload?d=ud'
+const draftRoute=uploadRoute+'&udvid=A1b2c3D_9-0'
+function changeRoute(f,url,extra={}) {
+  f.page.location.href=url
+  f.events.update(tabId,{url,...extra})
+}
+test('only an active job can follow Studio history in the pinned document',async()=>{
+  const f=await pairedStudio()
+  f.page.step=async()=>{changeRoute(f,uploadRoute);return {state:'working'}}
+  await f.studio('start')
+  assert.equal(f.closed(),false)
+  assert.equal((await f.send('status')).uploading,true)
+  f.page.step=async()=>({state:'ok'})
+  await f.studio('start')
+  await f.studio('chunk',{payload:{kind:'video',offset:0,data:'YQ=='}})
+  f.page.step=async()=>{changeRoute(f,draftRoute);return {state:'ok'}}
+  await f.studio('stage')
+  assert.equal((await f.send('status')).uploading,true)
+  f.page.step=async()=>({state:'saved',videoId:'A1b2c3D_9-0'})
+  await f.studio('advance')
+  assert.equal(studioReply(f).state,'saved')
+  assert.ok(f.injections.slice(1).every(x=>x.doc==='document-1'))
+})
+test('Studio route changes reject idle grants, reloads, unknown parameters and document swaps',async()=>{
+  const idle=await pairedStudio()
+  changeRoute(idle,uploadRoute)
+  assert.equal(idle.closed(),true)
+  for (const url of [uploadRoute+'/other',uploadRoute+'&d=ud',uploadRoute+'&token=extra',
+    uploadRoute.replace(channel,'UC'+'Z'.repeat(22)),uploadRoute+'#fragment',draftRoute,
+    uploadRoute.replace('studio.youtube.com','other.test'),uploadRoute.replace('?d=ud','?d=other')]) {
+    const f=await pairedStudio()
+    await f.studio('start')
+    changeRoute(f,url)
+    assert.equal(f.closed(),true,url)
+  }
+  const reload=await pairedStudio()
+  await reload.studio('start')
+  changeRoute(reload,uploadRoute,{status:'loading'})
+  assert.equal(reload.closed(),true)
+  const swapped=await pairedStudio()
+  await swapped.studio('start')
+  changeRoute(swapped,uploadRoute)
+  swapped.page.documentId='another'
+  await swapped.studio('stage')
+  assert.equal(studioReply(swapped).state,'blocked')
+})
+
+test('Studio transfer passes polling steps once and returns only the receipt ID',async()=>{
+  const f=await pairedStudio()
+  const script=[
+    ['start',{state:'working'}],['start',{state:'ok'}],
+    ['chunk',{state:'ok'}],['stage',{state:'ok'}],['advance',{state:'working'}],
+    ['advance',{state:'saved',videoId:'A1b2c3D_9-0',page:'discard me'}]
+  ]
+  for(const [operation,result] of script) {
+    f.page.step=async()=>result
+    await f.studio(operation,operation==='chunk'?{payload:{kind:'video',offset:0,data:'YQ=='}}:{})
+    assert.equal(studioReply(f).state,result.state)
+  }
+  assert.equal(studioReply(f).videoId,'A1b2c3D_9-0')
+  assert.equal(studioReply(f).page,undefined)
+  assert.equal((await f.send('status')).uploading,false)
+  assert.deepEqual(f.injections.slice(2).map(x=>x.args[2]),script.map(x=>x[0]))
+  for(const call of f.injections.slice(1)){
+    assert.equal(call.mode,'ISOLATED')
+    assert.equal(call.doc,'document-1')
+    assert.equal(call.args[0],channel)
+    assert.equal(call.name,'studioStep')
+  }
+  await f.studio('start')
+  assert.equal(studioReply(f).state,'blocked')
+})
+
+test('Studio grant stops on expiry, disconnect, private fill, tab change or failed operation',async()=>{
+  for(const event of ['expiry','revoke','disconnect','fill','channel','document','inactive','failed','navigation']) {
+    const f=await pairedStudio()
+    assert.ok((await f.send('preview',{mode:'page'})).error)
+    await f.studio('start')
+    if (event==='expiry') f.advance(14400001)
+    else if (event==='revoke') await f.send('studio-revoke')
+    else if (event==='disconnect') await f.send('stop')
+    else if (event==='navigation') f.events.update(tabId,{status:'loading'})
+    else if (event==='fill') await f.receive({action:'fill',request:'private',origin:'https://studio.youtube.com',username:'test',password:'fixture'})
+    else {
+      if (event==='channel') f.page.location.pathname='/channel/UC'+'B'.repeat(22)
+      if (event==='document') f.page.documentId='document-2'
+      if (event==='inactive') f.page.active=false
+      if (event==='failed') f.page.step=async()=>({state:'blocked',reason:'Unsafe choice'})
+      await f.studio('stage',{channel})
+    }
+    assert.equal((await f.send('status')).studioUntil,undefined,event)
+    assert.equal(f.injections.at(-1).args[2],'abort',event)
+    assert.equal(f.injections.at(-1).doc,'document-1')
+    assert.equal(f.injections.some(x=>x.name==='privateFill'),false)
+    const count=f.injections.length
+    await f.studio('advance')
+    assert.equal(f.injections.length,count)
+  }
+})
+
+test('Studio abort discards a pending step and does not accept a late response',async()=>{
+  const f=await pairedStudio()
+  await f.studio('start')
+  let release
+  const gate=new Promise(resolve=>{release=resolve})
+  f.page.step=async(channel,job,operation)=>operation==='stage'?gate:{state:'ok'}
+  const staged=f.studio('stage')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.injections.at(-1).args[2],'stage')
+  await f.studio('abort')
+  release({state:'ok'})
+  await staged
+  assert.equal(f.injections.at(-1).args[2],'abort')
+  assert.equal(f.sent.filter(m=>m.action==='studio-reply').length,2)
+  assert.equal((await f.send('status')).uploading,false)
+})
+
+test('Studio popup shows the paired project, requires fresh consent and resets on expiry or revocation',async()=>{
+  const f=fixture(dashboard)
+  f.page.dashboard=true
+  await f.pair()
+  const fields={}
+  for(const [,id] of read('pair.html').matchAll(/\bid="([^"]+)"/g)) {
+    fields[id]={id,hidden:true,checked:false,textContent:'',value:''}
+  }
+  let refresh
+  const settle=()=>new Promise(resolve=>setImmediate(resolve))
+  const submit=()=>fields.studioGrant.onsubmit({preventDefault(){}})
+  vm.runInNewContext(read('pair.js'),{
+    URL,document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},
+    chrome:{
+      tabs:{query:async()=>[{id:tabId,url:dashboard}]},
+      runtime:{sendMessage:({kind,id,...params})=>f.send(kind,params)}
+    },
+    setTimeout(callback){refresh=callback;return 1},clearTimeout(){refresh=undefined}
+  })
+  await settle()
+  assert.equal(fields.studio.hidden,false)
+  assert.equal(fields.channel.textContent,channel)
+  assert.equal(fields.project.textContent,'Demo')
+  for(const action of ['revoke','expire']) {
+    const count=f.sent.length
+    submit()
+    await settle()
+    assert.equal(f.sent.length,count)
+    fields.permission.checked=true
+    submit()
+    await settle()
+    assert.equal(fields.studioActive.hidden,false)
+    assert.equal(fields.studioGrant.hidden,true)
+    assert.equal(fields.read.hidden,true)
+    assert.match(fields.studioExpiry.textContent,/Access ends/)
+    assert.equal(fields.permission.checked,false)
+    if(action==='revoke') await fields.studioRevoke.onclick()
+    else {
+      f.advance(14400001)
+      await refresh()
+    }
+    assert.equal(f.sent.at(-1).action,'studio-revoke')
+    assert.equal(fields.studioActive.hidden,true)
+    assert.equal(fields.studioGrant.hidden,false)
+    assert.equal(fields.read.hidden,false)
+  }
+  await fields.stop.onclick()
+  assert.equal(f.closed(),true)
+  assert.equal(fields.paired.hidden,true)
 })

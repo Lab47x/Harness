@@ -54,7 +54,21 @@ Imported excerpts are available to subsequent project prompts. The planner may r
 
 Choose **Brief** and ask for a summary with supporting links, unanswered questions and dates. Check the underlying sources before relying on factual claims. Harness does not automatically crawl a channel or verify a model’s conclusions.
 
-### Export and prepare a post
+### Upload an Unlisted video through your browser
+
+This experimental feature uses your signed-in Chrome or Edge tab. No YouTube API key, browser password export or manual file selection is required. Use it only where automated access is authorised under [YouTube’s terms](https://www.youtube.com/static?gl=GB&template=terms). Installing an extension or owning a channel does not itself establish that permission. Use a noncommercial channel under the [personal licence](../LICENSE).
+
+1. Install or reload the bundled extension and [pair a tab](accounts.md#pair-one-existing-tab) from the Creative project. Select the signed-in **English YouTube Studio dashboard** at `https://studio.youtube.com/channel/UC…`. Use its canonical address without query parameters or fragments. Check the displayed channel ID.
+2. In the extension, confirm your permission to automate Studio and choose **Allow Unlisted uploads · 4 hours**. The grant belongs to this project, tab, channel and document. Keep the tab active and visible in its own browser window. During an upload, Studio can change the address to the same channel’s upload dialog and draft within that document. Reloading, leaving the workflow, taking over, expiry or a challenge interrupts work. The extension does not request cookie access.
+3. In **Creative → YouTube**, choose a completed video or **Next video I send for rendering**. Supply accurate answers for the audience and altered-content questions. When attaching to the next video, send your instructions normally. The next render uploads with its generated metadata and thumbnail without another confirmation. The model cannot turn on delivery or change these answers.
+4. Alternatively, choose **Automations** and explicitly enable Unlisted upload on a Creative schedule. Use consistent content declarations and only schedule work suited to automatic delivery. A grant must be active for the selected project and channel when the job runs. Reauthorise after expiry. There is no silent login or fallback to a different channel.
+5. Harness checks the sources and checksums, transfers the MP4 and JPEG to the approved tab, fills the Studio form and selects Unlisted. It checks visibility before pressing Save and requires a receipt showing both the same video ID and Unlisted visibility before recording the link. Harness cannot independently verify the server-side setting. Anyone with the link can watch an Unlisted video.
+
+**Limits.** Up to 256 MiB per MP4, 2 MiB per JPEG and about 29 minutes for uploading. Studio must support the required features, including custom thumbnails. Changes to the English UI, upload limits, extra prompts or channel switches can stop the job. Use **Stop** or disconnect to take over. If Studio may have received a file, inspect the channel before proceeding. Harness preserves the render and blocks automatic retries of that content. Stopping cannot retract a file that already reached YouTube.
+
+The adapter has been exercised against local browser fixtures only. Use the [Studio upload guide](https://support.google.com/youtube/answer/57407) to check a result. The separate manual path below remains available for public posts and other destinations.
+
+### Export and prepare a post manually
 
 1. Select a completed version. Play it through and check the sound, captions and thumbnail. A **Source changed** indicator means a recorded input’s path, size or modification time changed, or it disappeared. Review the affected version before reuse.
 2. Choose **Prepare post**. Edit the title, description and tags. **Save copy** stores the metadata on that version without rendering it again.

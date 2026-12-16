@@ -1,4 +1,4 @@
-import {api,esc,icon,btn,ib,modal,closeModal,toast,$,$$,options,fields,foot,shortDate} from './ui.js'
+import {api,esc,icon,btn,ib,modal,closeModal,toast,$,$$,options,fields,foot,shortDate,activeStudioGrant} from './ui.js'
 const roles=['orchestrator','thread','reviewer']
 const noteList=notes=>notes.map(n=>`<div class="note"><p class="prose ${n.deleted?'removed':''}">${esc(n.text)}</p><div class="line"><small>${n.learned?'Learned':'Saved'} · ${shortDate(n.when)}</small><span class="space"></span>${n.deleted?'':`<button class="link" data-edit-note="${n.id}">Edit</button>`}<button class="link" data-note="${n.id}">${n.deleted?'Restore':'Forget'}</button></div></div>`).join('')
 export async function memory({project:p,showProject}){
@@ -86,6 +86,7 @@ export async function automation(root,state){
  const {project,projects,showProject,reload}=state, all=await api('/api/schedules')
  root.innerHTML=`<div class="pagecol"><div class="line"><div><h1>Automations</h1><p>Schedule tasks for your local projects.</p></div>${btn('Schedule task','plus','schedule','btn primary')}</div>
  ${all.length?all.map(j=>`<article class="job"><div class="line"><span class="hint">${esc(projects.find(p=>p.id===j.projectId)?.name)} · ${esc(j.rate)}</span><span class="badge">${j.enabled?'Next · '+shortDate(j.next):'Inactive'}</span></div><h3>${esc(j.prompt)}</h3><div class="line start"><button class="btn sm" data-toggle="${j.id}">${j.enabled?'Pause':'Enable'}</button><button class="btn sm" data-delete="${j.id}">Remove</button></div>
+ ${j.youtube?`<p class="hint">YouTube · Unlisted · ${esc(j.youtube.channel)} · Requires an active Studio grant</p>`:''}
  <details><summary>Run history</summary><pre>${esc(j.history?.join('\n')||'No runs yet.')}</pre></details></article>`).join(''):
  `<div class="empty">${icon('calendar-clock',32)}<h2>No scheduled tasks</h2><p>Set a time for a review, a creative brief or a recurring task.</p></div>`}
  <p class="hint">Times use this computer’s clock. Missed runs catch up once when the app resumes. Closing the window keeps schedules active only if background work is enabled in Settings.</p></div>`
@@ -95,8 +96,42 @@ export async function automation(root,state){
   const m=modal('Schedule a task',`<form><label class="field">Project<select name="projectId">${options(projects.map(p=>[p.id,p.name]),project?.id)}</select></label>
   <label class="field">Instructions<textarea rows="4" required name="prompt" placeholder="What should run?"></textarea></label>
   <label class="field">Repeat<select name="rate">${options([['once','Once'],['hourly','Hourly'],['daily','Daily'],['weekly','Weekly']],'daily')}</select></label>
+  <div id="studioSchedule" hidden></div>
   ${fields('Start','next',new Date(+next-next.getTimezoneOffset()*60000).toISOString().slice(0,16),'','datetime-local')}${foot('Schedule')}</form>`)
-  $('form',m).onsubmit=async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));data.next=new Date(data.next).toISOString();await api('/api/schedules',data);closeModal();reload()}
+  const form=$('form',m),select=form.elements.projectId,box=$('#studioSchedule',m)
+  let grant
+  select.onchange=async()=>{
+   const id=select.value
+   grant=null;box.hidden=true;box.replaceChildren()
+   if(!projects.some(p=>p.id===id&&p.kind==='creative'))return
+   const status=await activeStudioGrant(id)
+   if(!box.isConnected||select.value!==id)return
+   box.hidden=false
+   if(!status){
+    box.innerHTML='<p class="hint">To schedule an Unlisted upload, first pair the signed-in Studio dashboard and allow uploads in the extension.</p>'
+    return
+   }
+   grant=status
+   const declare=(key,title)=>`<label class="field">${title}<select name="${key}">${options([['','Choose…'],['yes','Yes'],['no','No']],'')}</select></label>`
+   box.innerHTML=`<label class="checkrow"><input type="checkbox" id="uploadScheduled"> Render and upload as Unlisted on each run</label>
+    <section hidden><p class="hint">${esc(status.channel)} · Permission ends ${shortDate(status.until)}. Runs pause without an active grant. Only schedule videos for which both answers apply.</p>
+    ${declare('kids','Made for kids?')}${declare('altered','Contains realistic altered or synthetic content that requires disclosure?')}</section>`
+   $('#uploadScheduled',box).onchange=e=>{$('section',box).hidden=!e.target.checked}
+  }
+  select.onchange()
+  form.onsubmit=async e=>{
+   e.preventDefault()
+   const {projectId,prompt,rate,next,kids,altered}=Object.fromEntries(new FormData(form))
+   const data={projectId,prompt,rate,next:new Date(next).toISOString()}
+   if($('#uploadScheduled',box)?.checked){
+    if(!kids||!altered)return toast('Answer both audience and content questions.')
+    const current=await activeStudioGrant(projectId)
+    if(!form.isConnected||select.value!==projectId||!grant||current?.id!==grant.id||!$('#uploadScheduled',box)?.checked)return toast('Review the active Studio permission before saving.')
+    data.studioGrant=grant.id
+    data.youtube={channel:grant.channel,kids:kids==='yes',altered:altered==='yes'}
+   }
+   await api('/api/schedules',data);closeModal();reload()
+  }
  }
  for(const b of $$('[data-toggle],[data-delete]',root))b.onclick=async()=>{
   const id=b.dataset.toggle||b.dataset.delete
@@ -172,6 +207,7 @@ export async function browser({project:p}){
   panel.innerHTML=x.origin?`<p>${esc(x.origin)}</p>
    <p class="hint">${x.private?'Sign-in is private. Disconnect and pair again after signing in.':'In the extension, preview selected text, visible text or local layout checks. Choose Share with project, then refresh here. Navigation ends pairing.'}</p>
    ${x.selection&&!x.private?`<pre>${esc(x.selection)}</pre><p class="hint">Your selected model will receive this text when you send the task.</p>${btn('Attach to task','paperclip','attach')} ${btn('Clear','x','clear')} `:''}
+   ${x.studioChannel?`<p>Unlisted uploads to ${esc(x.studioChannel)} allowed until ${shortDate(x.studioUntil)}.</p>`:''}
    ${x.automation==='true'?`<p>Orchestrator layout checks and scrolling allowed until ${shortDate(x.automationUntil)}.</p>${btn('Revoke checks','shield','revoke')} `:''}
    ${btn('Take over','user-round','disconnect')} ${btn('Refresh','refresh-cw','status')}`:x.code?`<label class="field" data-sensitive>Expires in two minutes<input readonly value="${esc(x.code)}"></label>${btn('Check pairing','refresh-cw','status')}`:btn('Create pairing code','link','pair')
   for(const b of $$('button',panel))b.onclick=async()=>{
