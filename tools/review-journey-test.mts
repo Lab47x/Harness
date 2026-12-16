@@ -46,11 +46,15 @@ test('local static journey and guided review playback',async t=>{
  t.after(()=>browser.close())
  const context=await browser.newContext({serviceWorkers:'block'})
  const project={id:'demo',name:'Client',kind:'coding',repos:['/app']}
- const rules={required:['Classification'],block:['P1'],journey,tests:[]}
+ const rules={required:['Classification'],block:['P1'],journey,tests:[],minimum:0,risk:'Critical',attempts:2,
+   image:'test-image',standards:'',threat:'',related:null,strictness:'Standard'}
  const seen: string[]=[]
  const review={id:'review',project:project.id,repo:'/app',version:'version',state:'Ready',rules,
-   title:'Check onboarding',head:'0123456789',seen,checks:[{name:'Browser journey',state:'Passed',frames:3}],
-   impact:{trees:[{repo:'/client',commit:'987654321'}],matches:[{tree:0,path:'home.js',line:42,symbol:'Onboard',caller:'Home',snippet:'Onboard()'}]},
+   base:'base',author:'Tester',branch:'feature',target:'main',baseRef:'HEAD',headRef:'feature',
+   summary:'',reason:'',risk:'Low',confidence:5,created:'2026-01-02T13:00:00Z',host:'',own:true,outside:false,
+   draft:false,attempts:0,findings:null,notes:null,history:null,title:'Check onboarding',head:'0123456789',seen,
+   checks:[{name:'Browser journey',state:'Passed',frames:3,evidence:'Completed',confidence:0}],
+   impact:{limited:false,trees:[{repo:'/client',commit:'987654321'}],matches:[{tree:0,path:'home.js',line:42,symbol:'Onboard',caller:'Home',snippet:'Onboard()'}]},
    diff:'diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-before\n+after\ndiff --git a/z.js b/z.js\n@@ -1 +1 @@\n-before\n+Onboard()'}
  const files=new Set(['/ui.js','/icons.js','/reviews.js','/transport.js','/studio-grant.js'])
  await context.route('**/*',async route=>{
@@ -62,7 +66,7 @@ test('local static journey and guided review playback',async t=>{
   if(req.method()==='GET')return route.fulfill({json:u.searchParams.get('id')?review:{items:[review],policies:{'/app':rules},grants:{}}})
   const data=record(req.postDataJSON())
   if(data.version!==review.version)return route.abort()
-  if(data.action==='replay')return route.fulfill({json:evidence})
+  if(data.action==='replay')return route.fulfill({json:{version:review.version,head:review.head,frames:evidence.frames}})
   if(data.action==='viewed'){review.seen.push(stringField(data.value));return route.fulfill({json:true})}
   return route.abort()
  })
