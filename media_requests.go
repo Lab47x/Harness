@@ -153,12 +153,65 @@ func (a *App) importMedia(ctx context.Context, p Project, ids []string) error {
 	return a.save("import-"+p.ID+"-"+ids[0], record)
 }
 
+type imageReference struct {
+	mime, ext string
+	data      []byte
+}
+
+// Freeze the exact selected bytes across attempts. Only generated filenames
+// cross the wire, even if a fallback server handles the request.
+func readImageReferences(inputs []string) ([]imageReference, error) {
+	if len(inputs) > 4 {
+		return nil, errors.New("choose up to four reference images")
+	}
+	var refs []imageReference
+	for _, path := range inputs {
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 12<<20 || mediaKind(path) != "image" {
+			return nil, errors.New("select a PNG, JPEG or WebP up to 12 MiB")
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, errors.New("could not open reference image")
+		}
+		opened, err := f.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			f.Close()
+			return nil, errors.New("reference image changed")
+		}
+		b, err := io.ReadAll(io.LimitReader(f, (12<<20)+1))
+		f.Close()
+		if err != nil || int64(len(b)) != info.Size() {
+			return nil, errors.New("reference image changed")
+		}
+		mime := http.DetectContentType(b)
+		ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}[mime]
+		if ext == "" {
+			return nil, errors.New("unsupported reference image")
+		}
+		refs = append(refs, imageReference{mime, ext, b})
+	}
+	return refs, nil
+}
+
 func imagePayload(model, prompt string, inputs []string) (string, string, *bytes.Buffer, error) {
+	refs, err := readImageReferences(inputs)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return encodeImageRequest(imageProvider{Kind: "openai", Model: model}, prompt, refs)
+}
+func encodeImageRequest(p imageProvider, prompt string, inputs []imageReference) (string, string, *bytes.Buffer, error) {
 	var body bytes.Buffer
 	if strings.TrimSpace(prompt) == "" || len(inputs) > 4 {
 		return "", "", nil, errors.New("supply a prompt and up to four reference images")
 	}
-	fields := map[string]string{"model": model, "prompt": prompt, "output_format": "png"}
+	fields := map[string]string{"model": p.Model, "prompt": prompt}
+	if p.Kind == "openai" {
+		fields["output_format"] = "png"
+	} else {
+		fields["response_format"] = "b64_json"
+	}
 	if len(inputs) == 0 {
 		err := json.NewEncoder(&body).Encode(fields)
 		return "generations", "application/json", &body, err
@@ -169,29 +222,19 @@ func imagePayload(model, prompt string, inputs []string) (string, string, *bytes
 			return "", "", nil, err
 		}
 	}
-	for i, path := range inputs {
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > 12<<20 || mediaKind(path) != "image" {
-			return "", "", nil, errors.New("select a PNG, JPEG or WebP under 12 MiB")
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return "", "", nil, err
-		}
-		mime := http.DetectContentType(b)
-		switch mime {
-		case "image/png", "image/jpeg", "image/webp":
-		default:
-			return "", "", nil, errors.New("unsupported reference image")
-		}
+	field := "image[]"
+	if len(inputs) == 1 && p.Kind != "openai" {
+		field = "image"
+	}
+	for i, ref := range inputs {
 		header := textproto.MIMEHeader{}
-		header.Set("Content-Type", mime)
-		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="image[]"; filename="reference-%d%s"`, i, filepath.Ext(path)))
+		header.Set("Content-Type", ref.mime)
+		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="reference-%d%s"`, field, i, ref.ext))
 		part, err := m.CreatePart(header)
 		if err != nil {
 			return "", "", nil, err
 		}
-		if _, err = part.Write(b); err != nil {
+		if _, err = part.Write(ref.data); err != nil {
 			return "", "", nil, err
 		}
 	}
@@ -201,41 +244,70 @@ func imagePayload(model, prompt string, inputs []string) (string, string, *bytes
 	return "edits", m.FormDataContentType(), &body, nil
 }
 
-func imageRequest(ctx context.Context, model, key, prompt string, inputs []string, target string) error {
-	endpoint, kind, body, err := imagePayload(model, prompt, inputs)
+// The bool is true only for conclusive pre-dispatch failures and explicit
+// refusals. Never follow server redirects, fetch returned URLs or reissue a
+// request after an uncertain response, invalid image or local disk error.
+func sendImage(ctx context.Context, p imageProvider, prompt string, inputs []imageReference, target string) (bool, error) {
+	base, err := p.baseURL()
 	if err != nil {
-		return err
+		return false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.openai.com/v1/images/"+endpoint, body)
+	endpoint, kind, body, err := encodeImageRequest(p, prompt, inputs)
 	if err != nil {
-		return err
+		return false, err
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/images/"+endpoint, body)
+	if err != nil {
+		return false, errors.New("invalid image server address")
+	}
+	if p.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+p.Key)
+	}
 	req.Header.Set("Content-Type", kind)
-	client := http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	transport := &http.Transport{DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 15 * time.Second}).DialContext, TLSHandshakeTimeout: 15 * time.Second}
+	client := http.Client{Transport: transport, Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
-		return errModelUncertain
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return true, errors.New("image server unreachable")
+		}
+		return false, errModelUncertain
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return fmt.Errorf("image API returned HTTP %d. Check the model and key", res.StatusCode)
+	if res.StatusCode != http.StatusOK {
+		switch res.StatusCode {
+		case http.StatusUnauthorized, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusTooManyRequests:
+			return true, fmt.Errorf("server refused the request (HTTP %d)", res.StatusCode)
+		default:
+			if res.StatusCode >= 500 || res.StatusCode == 408 {
+				return false, fmt.Errorf("HTTP %d · %w", res.StatusCode, errModelUncertain)
+			}
+			return false, fmt.Errorf("image server returned HTTP %d. Check your model, access and API format", res.StatusCode)
+		}
 	}
 	var payload struct {
 		Data []struct {
 			B64 string `json:"b64_json"`
 		}
 	}
-	if json.NewDecoder(io.LimitReader(res.Body, 40<<20)).Decode(&payload) != nil || len(payload.Data) == 0 {
-		return errModelUncertain
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (40<<20)+1))
+	if err != nil || len(raw) > 40<<20 || json.Unmarshal(raw, &payload) != nil || len(payload.Data) != 1 {
+		return false, errModelUncertain
 	}
 	b, err := base64.StdEncoding.DecodeString(payload.Data[0].B64)
 	if err != nil {
-		return errors.New("invalid image data")
+		return false, errors.New("server must return a base64 PNG in data[0].b64_json")
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(b))
 	if err != nil || config.Width > 8192 || config.Height > 8192 {
-		return errors.New("invalid image preview")
+		return false, errors.New("invalid PNG preview or image larger than 8192 pixels")
 	}
-	return saveMediaFile(target, bytes.NewReader(b), 32<<20)
+	if err := saveMediaFile(target, bytes.NewReader(b), 32<<20); err != nil {
+		return false, errors.New("received image but could not save it. Check provider usage before retrying")
+	}
+	return false, nil
 }

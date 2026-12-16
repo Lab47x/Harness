@@ -11,7 +11,7 @@ Create a Creative project and choose **Add sources**. Select a folder or individ
 | Auto | Let the orchestrator choose a brief, a video plan or an image request. | An enabled [orchestrator model](models.md) and the tools required by the chosen output. |
 | Brief | Draft a script, outline, research summary or publishing copy. | An orchestrator model. |
 | Video | Assemble supplied footage and stills, trim clips, add transitions, music, narration and captions. | An orchestrator model plus FFmpeg and ffprobe. |
-| Image | Create an image or revise the selected image version using a prompt and optional reference images. | An OpenAI image API key configured for this project. |
+| Image | Create an image or revise the selected image version using a prompt and optional reference images. | An enabled image provider for the project. |
 
 ### Keep a project preference
 
@@ -40,7 +40,9 @@ The planner works from file names, media types, durations, prompt text, prior pl
 
 ### Image setup and revisions
 
-Open the settings button beside **Orchestrator** in Creative. Enter an OpenAI image model ID and API key, then save. The default is `gpt-image-1.5`. Use a model available to your account. The operating system key store holds the API key. **Local models only** blocks image API calls.
+Open the settings button beside **Orchestrator** in Creative. Choose OpenAI, a compatible HTTPS provider or a compatible local server on a loopback address. The default OpenAI model is `gpt-image-1.5`. Other servers must provide the image generation and edit routes under their API base and return base64 PNG data. Enter a model available on the server. Remote connections require a key. Local connections can work without one. The operating system key store holds saved keys, bound to the project and server.
+
+Move providers into the order you approve. Each enabled provider may receive the prompt and selected references. **Local models only** excludes remote connections. Each attempted request uses one slot in that provider’s request limit. Zero means unlimited. A definitive rejection such as a rate limit allows the next eligible provider. A timeout, server error or ambiguous response stops the operation. Check usage before retrying.
 
 Choose **Image** and type a description. For a revision, select an earlier image preview and describe what should change. Check individual image sources to include them as references. The [image API](https://developers.openai.com/api/docs/guides/image-generation) receives the prompt and these images, including the previous preview for an edit. Supply at most four images in total, each up to 12 MiB. The result is a PNG.
 
