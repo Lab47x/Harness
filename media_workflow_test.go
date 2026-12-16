@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"image"
 	"image/draw"
@@ -134,10 +135,18 @@ func TestWorkflowThumbnail(t *testing.T) {
 	file.Close()
 	a := &App{ctx: t.Context(), dir: t.TempDir()}
 	src := a.mediaSources(Project{ID: "a", Sources: []string{folder}})[0]
-	plan := mediaPlan{CoverText: "100% Original", CoverAt: 0.2, Clips: []mediaClip{{Source: src.ID, Duration: 0.6}}}
+	plan := mediaPlan{CoverText: "100% Original", CoverAt: 0.2, Clips: []mediaClip{{Source: src.ID, Duration: 3.2}}, Drafts: map[string]string{"instagram": "Spring"}}
 	out := filepath.Join(folder, "render")
 	if err = a.render(t.Context(), plan, map[string]mediaSource{src.ID: src}, out+".mp4"); err != nil {
 		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out + ".mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	moov, mdat := bytes.Index(data, []byte("moov")), bytes.Index(data, []byte("mdat"))
+	if moov < 0 || mdat < moov || bytes.Contains(data[:mdat], []byte("elst")) {
+		t.Fatal("Instagram workflow must produce fast-start MP4 without edit lists")
 	}
 	thumb, err := os.Open(out + ".jpg")
 	if err != nil {

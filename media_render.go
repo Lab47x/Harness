@@ -280,7 +280,13 @@ func (a *App) render(ctx context.Context, plan mediaPlan, sources map[string]med
 		}
 	}
 	output := filepath.Join(dir, "output.mp4")
-	args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", video, "-map", audio, "-t", seconds(total), "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", output)
+	args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", video, "-map", audio, "-t", seconds(total), "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "21", "-c:a", "aac")
+	if plan.Drafts["instagram"] != "" {
+		args = append(args, "-b:a", "128k", "-use_editlist", "0", "-maxrate:v", "24M", "-bufsize:v", "24M", "-flags:v", "+cgop")
+	} else {
+		args = append(args, "-b:a", "160k")
+	}
+	args = append(args, "-movflags", "+faststart", output)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	cmd.Dir = dir
 	var diagnostics bytes.Buffer

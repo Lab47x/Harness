@@ -32,4 +32,6 @@
 /runs-*.json
 /schedules.json
 /workflows-*.json
+/social-*.json
+/social-delivery-*.attempt
 /skills.json

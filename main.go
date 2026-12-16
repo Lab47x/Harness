@@ -35,6 +35,7 @@ type App struct {
 	state   sync.Mutex
 	bridge  browserBridge
 	studio  mediaStudio
+	social  socialManager
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
@@ -221,6 +222,7 @@ func (d *desktop) activate() error {
 	a.registerVault(m)
 	a.registerBrowser(m)
 	a.registerMedia(m)
+	a.registerSocial(m)
 	d.user = a
 	_ = a.load("background", &d.background)
 	d.token = uid() + uid()
