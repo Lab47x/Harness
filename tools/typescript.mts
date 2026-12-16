@@ -49,7 +49,7 @@ function compile(root: string, target: keyof typeof legacy): Map<string, string>
   }
 
   const installed = new Set(readdirSync(target, {recursive: true, encoding: 'utf8'}))
-  for (const file of reserved) {
+  for (const file of legacy[target]) {
     if (!installed.has(file)) throw Error(`Missing ${target}/${file}. Check the legacy list.`)
   }
   for (const file of installed) {
