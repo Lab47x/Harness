@@ -1,5 +1,6 @@
 importScripts('page.js')
 importScripts('studio.js')
+importScripts('reader.js')
 
 const peers = new Map()
 const localHost = host => /^(localhost|127(?:\.\d+){3}|\[::1\])$/.test(host)
@@ -32,6 +33,7 @@ function studioRoute(peer,url) {
 
 function unpair(id,peer=peers.get(id)) {
   if (!peer || peer !== peers.get(id)) return
+  if (peer.reader) revoke(id,peer,false)
   if (peer.studio) revokeStudio(id,peer,false)
   peers.delete(id)
   clearInterval(peer.timer)
@@ -69,7 +71,13 @@ async function run(id,peer,func,...args) {
   if (peers.get(id)!==peer || url.origin!==peer.origin || peer.socket.readyState!==1) throw Error()
   if (func===localLayout) {
     const grant=args.pop()
-    if (peer.private || (grant ? peer.grant!==grant || args[2]!==peer.until : args[1]!=='inspect')) throw Error()
+    if (peer.private || peer.reader || (grant ? peer.grant!==grant || args[2]!==peer.until : args[1]!=='inspect')) throw Error()
+  }
+  if (func===readerStep) {
+    const [origin,operation,grant,until,links]=args
+    if (origin!==peer.origin || peer.private || peer.studio || Date.now()>=until ||
+        (operation==='probe' ? peer.grant || peer.pending : !peer.reader || grant!==peer.grant ||
+          until!==peer.until || links!==peer.links)) throw Error()
   }
   if (func===studioStep) {
     const [channel,job,operation,,until]=args
@@ -196,7 +204,15 @@ async function studioRequest(id,peer,msg) {
 
 function revoke(id,peer,notify=true) {
   clearTimeout(peer.expiry)
+  if(peer.reader&&peer.grant){
+    chrome.scripting.executeScript({
+      target:{tabId:id,documentIds:[peer.doc]},world:'ISOLATED',func:forgetReader,args:[peer.grant]
+    }).catch(()=>{})
+  }
   peer.grant=null
+  peer.reader=peer.links=false
+  peer.remaining=0
+  peer.reading=null
   peer.until=0
   if (notify && peer.socket.readyState===1)
     peer.socket.send(JSON.stringify({action:'revoke',origin:peer.origin}))
@@ -206,7 +222,7 @@ function revoke(id,peer,notify=true) {
 
 async function localRequest(id,peer,msg) {
   const {operation,grant,request}=msg
-  const valid=()=>grant && peer.grant===grant && !peer.private && msg.origin===peer.origin &&
+  const valid=()=>grant && peer.grant===grant && !peer.reader && !peer.private && msg.origin===peer.origin &&
     localHost(new URL(peer.origin).hostname) && Date.now()<peer.until &&
     ['inspect','scroll-up','scroll-down'].includes(operation)
   if (!valid()) return
@@ -218,9 +234,31 @@ async function localRequest(id,peer,msg) {
   if (!report) revoke(id,peer)
 }
 
+async function readerRequest(id,peer,msg) {
+  const {operation,grant,request}=msg
+  const valid=()=>grant && peer.grant===grant && peer.reader && !peer.private && !peer.studio &&
+    msg.origin===peer.origin && Date.now()<peer.until && peers.get(id)===peer && peer.socket.readyState===1
+  if (!valid() || !studioID(request) || peer.reading || peer.remaining<=0 || typeof operation!=='string' ||
+    !/^(read|scroll-up|scroll-down|find [\p{L}\p{N}][\p{L}\p{M}\p{N} '.,-]{0,59}|(jump|expand|follow) ([1-9]|1[0-2]))$/u.test(operation) ||
+    operation.startsWith('follow ')&&!peer.links) return
+  peer.reading=request
+  peer.remaining--
+  let result
+  try {result=await run(id,peer,readerStep,peer.origin,operation,grant,peer.until,peer.links)} catch {}
+  if (!valid() || peer.reading!==request)return
+  peer.reading=null
+  const follow=operation.startsWith('follow ')
+  const value=follow?result?.path:result?.text
+  const ok=typeof value==='string' && value.length>0 && value.length<=(follow?220:2000)
+  peer.socket.send(JSON.stringify({action:'reader-report',origin:peer.origin,request,ok,
+    text:ok&&!follow?value:undefined,path:ok&&follow?value:undefined}))
+  if(!ok)revoke(id,peer)
+}
+
 function status(peer) {
   if (!peer?.active) return {paired:false}
-  return {paired:true,automation:!!peer.grant&&peer.until>Date.now(),project:peer.project,origin:peer.origin,private:peer.private,
+  return {paired:true,automation:!!peer.grant&&!peer.reader&&peer.until>Date.now(),project:peer.project,origin:peer.origin,private:peer.private,
+    readerUntil:peer.reader?peer.until:undefined,remaining:peer.remaining,links:peer.links,
     channel:peer.channel,studioUntil:peer.studio?.until,uploading:!!peer.studio?.job,
     local:localHost(new URL(peer.origin).hostname)}
 }
@@ -262,14 +300,20 @@ async function pair(id,code) {
       if (msg.action==='studio-allowed') return studioAllowed(id,peer,msg)
       if (msg.action==='studio') return studioRequest(id,peer,msg)
       if (msg.action==='local') return localRequest(id,peer,msg)
+      if (msg.action==='reader') return readerRequest(id,peer,msg)
       if (msg.action==='revoked') return revoke(id,peer,false)
       if (msg.action==='allowed') {
         if (peer.pending?.request!==msg.request || peer.pending?.kind!=='allow') return
-        if (msg.ok && !peer.private && Date.now()<msg.until) {
+        const {reader,links,at}=peer.pending
+        if (msg.ok===true && !peer.private && !peer.studio && !peer.grant && Number.isSafeInteger(msg.until) &&
+            reader===!!msg.reader && links===!!msg.links && Date.now()<msg.until) {
           peer.grant=msg.request
-          peer.until=Math.min(msg.until,Date.now()+300000)
+          peer.reader=reader
+          peer.links=links
+          peer.remaining=reader?12:0
+          peer.until=Math.min(msg.until,at+300000)
           peer.expiry=setTimeout(()=>revoke(id,peer),peer.until-Date.now())
-          chrome.action.setBadgeText({tabId:id,text:'TEST'}).catch(()=>{})
+          chrome.action.setBadgeText({tabId:id,text:reader?'READ':'TEST'}).catch(()=>{})
           peer.pending.resolve(status(peer))
         } else peer.pending.resolve({error:expired})
         peer.pending=null
@@ -281,8 +325,8 @@ async function pair(id,code) {
         peer.pending=null
         return
       }
-      // Text reads require clicks in the extension popup. The host
-      // may request exactly one private sign-in, then this document is sealed.
+      // A host may request exactly one private sign-in, then this
+      // document is sealed. Revoke the preview grant before filling.
       if (msg.action!=='fill' || peer.private || peer.studio || peer.pending || msg.origin!==origin || !origin.startsWith('https://') ||
           !msg.request || typeof msg.username!=='string' || typeof msg.password!=='string') return unpair(id,peer)
       peer.private=true
@@ -296,11 +340,12 @@ async function pair(id,code) {
   })
 }
 
-async function handle({id,kind,code,mode,previewId,channel,authorised}) {
+async function handle({id,kind,code,mode,previewId,channel,authorised,links=false,site,project}) {
   if (!Number.isInteger(id)) throw Error()
   if (kind==='pair') return pair(id,code)
   const peer=peers.get(id)
   if (kind==='status') {
+    if(peer?.grant && peer.until<=Date.now())revoke(id,peer)
     if (peer?.channel) {
       let valid=false
       try {valid=studioRoute(peer,await currentTab(id))} catch {}
@@ -321,14 +366,20 @@ async function handle({id,kind,code,mode,previewId,channel,authorised}) {
     revoke(id,peer)
     return status(peer)
   }
-  if (kind==='allow') {
-    if (!localHost(new URL(peer.origin).hostname) || peer.grant) return {error:expired}
-    const safe=await run(id,peer,localLayout,peer.origin,'inspect',Date.now()+3000,null)
-    if (!safe || peer.private) return {error:'Local checks are blocked on this page. Close sign-in forms or use a different preview.'}
+  if (kind==='allow'||kind==='reader-allow') {
+    const reader=kind==='reader-allow'
+    const local=localHost(new URL(peer.origin).hostname)
+    if (peer.grant || typeof links!=='boolean' || (reader?
+      authorised!==true || site!==peer.origin || project!==peer.project || peer.origin===studioOrigin || (links&&local):
+      !local || links)) return {error:expired}
+    const request=crypto.randomUUID(),at=Date.now()
+    const safe=reader ? (await run(id,peer,readerStep,peer.origin,'probe',request,at+3000,links))?.safe :
+      await run(id,peer,localLayout,peer.origin,'inspect',at+3000,null)
+    if (!safe || peer.private || peer.pending || peer.grant || peer.studio || peers.get(id)!==peer)
+      return {error:'Access is blocked on this page. Use a public article or a trusted local preview without private inputs or URL parameters.'}
     return new Promise(resolve=>{
-      const request=crypto.randomUUID()
-      peer.pending={request,kind:'allow',resolve}
-      peer.socket.send(JSON.stringify({action:'allow',origin:peer.origin,request}))
+      peer.pending={request,kind:'allow',reader,links,at,resolve}
+      peer.socket.send(JSON.stringify({action:kind,origin:peer.origin,request,links}))
       setTimeout(()=>{
         if (peer.pending?.request===request) {
           peer.pending=null

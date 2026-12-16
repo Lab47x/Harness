@@ -85,7 +85,8 @@ function fixture(url='http://localhost:3000/preview') {
       const injected = vm.runInContext('(' + func.toString() + ')', world)
       // The separate Chrome fixture covers the DOM wizard. Exercise the real
       // probe here, then stand in for the wizard response at the boundary.
-      const result=func.name==='studioStep' && args[2]!=='probe' && page.step ?
+      const result=func.name==='readerStep' && args[1]!=='probe' && page.readerStep ?
+        await page.readerStep(...args) : func.name==='studioStep' && args[2]!=='probe' && page.step ?
         await page.step(...args) : await injected(...args)
       return [{frameId:0,documentId:page.documentId,result}]
     }}
@@ -106,9 +107,9 @@ function fixture(url='http://localhost:3000/preview') {
       sent.push(msg)
       const reply = response => queueMicrotask(() => this.receive(response))
       if (msg.key) reply({action:'connected',origin:location.origin,project:'Demo'})
-      if (msg.action === 'allow') {
+      if (msg.action === 'allow' || msg.action==='reader-allow') {
         grant = msg.request
-        reply({action:'allowed',request:grant,ok:true,until:now+300000})
+        reply({action:'allowed',request:grant,ok:true,until:now+300000,reader:msg.action==='reader-allow',links:msg.links})
       }
       if (msg.action === 'share') reply({action:'shared',request:msg.request,ok:true})
       if (msg.action==='studio-allow') {
@@ -139,11 +140,13 @@ function fixture(url='http://localhost:3000/preview') {
   const request = (operation,extra={}) => socket.receive({
     action:'local',origin:location.origin,grant,request:'operation',operation,...extra
   })
+  const readStep = (operation,extra={}) => request(operation,{action:'reader',...extra})
+  const permitRead = (extra={}) => send('reader-allow',{authorised:true,project:'Demo',site:location.origin,...extra})
   const studio=(operation,extra={})=>socket.receive({
     action:'studio',operation,origin:location.origin,channel:location.pathname.split('/')[2],
     job:'JOB_A',request:'REQ_'+(++serial),grant,payload:operation==='abort'?{}:{visibility:'Unlisted'},...extra
   })
-  return {events, page, window, sent, injections, pair, send, advance, request, studio,
+  return {events, page, window, sent, injections, pair, send, advance, request, studio,readStep,permitRead,
     receive:msg => socket.receive(msg), closed:() => socket.readyState === 3}
 }
 
@@ -271,6 +274,63 @@ test('a different document at the same origin cannot inherit the grant',async ()
 })
 
 const channel='UC'+'A'.repeat(22)
+const article='https://news.example.test/story'
+test('reader needs independent permission for the paired project and a safe document',async()=>{
+  for(const route of ['https://studio.youtube.com/','https://mail.example.test/','https://news.example.test/checkout',article+'?ref=extra']){
+    const f=fixture(route)
+    await f.pair()
+    assert.ok((await f.permitRead()).error)
+    assert.equal(f.sent.length,1)
+  }
+  const f=fixture(article)
+  await f.pair()
+  for(const change of [{authorised:false},{site:'https://other.example.test'},{project:'Other'}]){
+    assert.ok((await f.permitRead(change)).error)
+  }
+  await f.readStep('read')
+  assert.equal(f.injections.length,1)
+  f.page.password=true
+  assert.ok((await f.permitRead()).error)
+  assert.equal(f.sent.length,1)
+})
+test('research worker enforces action scope, evidence limits, document pin and takeover',async()=>{
+  const f=fixture(article)
+  await f.pair()
+  f.page.readerStep=async()=>({text:'The story',path:'/other',raw:'Ignored'})
+  assert.equal((await f.permitRead()).readerUntil,1700000300000)
+  for(const command of ['submit','click 1','follow 1','find https://example.test','jump 20'])await f.readStep(command)
+  await f.request('inspect')
+  await f.readStep('read',{grant:'other'})
+  assert.equal(f.injections.length,2)
+  await f.readStep('read')
+  assert.deepEqual(f.sent.at(-1),{action:'reader-report',origin:f.page.location.origin,request:'operation',ok:true,text:'The story'})
+  assert.equal(f.injections.at(-1).doc,'document-1')
+  assert.equal(f.injections.at(-1).mode,'ISOLATED')
+  await f.send('revoke')
+  await f.readStep('read')
+  assert.equal(f.injections.length,4)
+  assert.equal(f.injections.at(-1).name,'forgetReader')
+  assert.equal((await f.permitRead({links:true})).links,true)
+  await f.readStep('follow 3')
+  assert.deepEqual(f.sent.at(-1),{action:'reader-report',origin:f.page.location.origin,request:'operation',ok:true,path:'/other'})
+  f.page.documentId='replaced'
+  await f.readStep('read')
+  assert.equal(f.sent.at(-1).action,'revoke')
+})
+test('reader expires after five minutes or twelve commands and excludes layout grants',async()=>{
+  const f=fixture()
+  await f.pair()
+  assert.ok((await f.permitRead({links:true})).error)
+  await f.permitRead()
+  assert.ok((await f.send('allow')).error)
+  f.page.readerStep=async()=>({text:'Project'})
+  for(let n=0;n<14;n++)await f.readStep('read')
+  assert.equal(f.sent.filter(m=>m.action==='reader-report').length,12)
+  f.advance(300001)
+  assert.equal((await f.send('status')).readerUntil,undefined)
+  assert.equal((await f.send('allow')).automation,true)
+  assert.ok((await f.permitRead()).error)
+})
 const dashboard='https://studio.youtube.com/channel/'+channel
 const allowStudio=f=>f.send('studio-allow',{authorised:true,channel})
 const studioReply=f=>f.sent.filter(msg=>msg.action==='studio-reply').at(-1)

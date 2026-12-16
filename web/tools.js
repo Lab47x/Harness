@@ -208,7 +208,9 @@ export async function browser({project:p}){
    <p class="hint">${x.private?'Sign-in is private. Disconnect and pair again after signing in.':'In the extension, preview selected text, visible text or local layout checks. Choose Share with project, then refresh here. Navigation ends pairing.'}</p>
    ${x.selection&&!x.private?`<pre>${esc(x.selection)}</pre><p class="hint">Your selected model will receive this text when you send the task.</p>${btn('Attach to task','paperclip','attach')} ${btn('Clear','x','clear')} `:''}
    ${x.studioChannel?`<p>Unlisted uploads to ${esc(x.studioChannel)} allowed until ${shortDate(x.studioUntil)}.</p>`:''}
-   ${x.automation==='true'?`<p>Orchestrator layout checks and scrolling allowed until ${shortDate(x.automationUntil)}.</p>${btn('Revoke checks','shield','revoke')} `:''}
+   ${x.reading==='true'?`<p>Reading access until ${shortDate(x.automationUntil)} · ${esc(x.readingRemaining)} steps left</p><p class="hint">${x.readingLinks==='true'?'Includes public articles on this site.':'Limited to this document.'} Results may reach your approved models.</p>${btn('Stop reading','shield','revoke')} `:
+    x.automation==='true'?`<p>Orchestrator layout checks and scrolling allowed until ${shortDate(x.automationUntil)}.</p>${btn('Revoke checks','shield','revoke')} `:
+    !x.private&&x.origin!=='https://studio.youtube.com'?'<p class="hint">For research, choose Allow reading in the extension to let the orchestrator read, search and navigate this page for five minutes. Use only on content you can share with your models.</p>':''}
    ${btn('Take over','user-round','disconnect')} ${btn('Refresh','refresh-cw','status')}`:x.code?`<label class="field" data-sensitive>Expires in two minutes<input readonly value="${esc(x.code)}"></label>${btn('Check pairing','refresh-cw','status')}`:btn('Create pairing code','link','pair')
   for(const b of $$('button',panel))b.onclick=async()=>{
    if(b.dataset.do==='attach'){

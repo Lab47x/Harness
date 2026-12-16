@@ -77,6 +77,7 @@ func (b *browserBridge) disconnect(id string) {
 		delete(b.tabs, id)
 		t.conn.Close()
 		t.mu.Lock()
+		t.revokeLocked()
 		t.clearStudioLocked()
 		t.mu.Unlock()
 	}
@@ -257,6 +258,9 @@ func (b *browserBridge) connect(w http.ResponseWriter, r *http.Request) {
 		close(t.done)
 		b.Lock()
 		defer b.Unlock()
+		t.mu.Lock()
+		t.revokeLocked()
+		t.mu.Unlock()
 		if b.tabs[id] == t {
 			delete(b.tabs, id)
 		}
@@ -266,7 +270,8 @@ func (b *browserBridge) connect(w http.ResponseWriter, r *http.Request) {
 			Action, Origin, Request, Text   string
 			Channel, State, VideoID, Reason string
 			Report                          *layoutReport
-			OK                              bool
+			Path                            string
+			OK, Links                       bool
 		}
 		c.SetReadDeadline(time.Now().Add(50 * time.Second))
 		if c.ReadJSON(&msg) != nil {
@@ -279,8 +284,8 @@ func (b *browserBridge) connect(w http.ResponseWriter, r *http.Request) {
 			if msg.Origin != origin || t.studioMessage(msg.Action, msg.Request, msg.Channel, studioResponse{msg.State, msg.VideoID, msg.Reason}) != nil {
 				return
 			}
-		case "allow", "revoke", "layout":
-			if msg.Origin != origin || len(msg.Request) > 80 || t.grantEvent(msg.Action, msg.Request, msg.OK, msg.Report) != nil {
+		case "allow", "reader-allow", "revoke", "layout", "reader-report":
+			if msg.Origin != origin || len(msg.Request) > 80 || t.grantEvent(msg.Action, msg.Request, msg.OK, msg.Links, previewResponse{msg.Report, msg.Text, msg.Path}) != nil {
 				return
 			}
 		case "filled":
@@ -440,6 +445,11 @@ func (a *App) registerBrowser(m *http.ServeMux) {
 				if t.allowedLocked() {
 					out["automation"] = "true"
 					out["automationUntil"] = t.grant.until.UTC().Format(time.RFC3339)
+					if t.grant.reader {
+						out["reading"] = "true"
+						out["readingRemaining"] = strconv.Itoa(t.grant.remaining)
+						out["readingLinks"] = strconv.FormatBool(t.grant.links)
+					}
 				}
 				if t.login != "" {
 					out["private"] = "true"

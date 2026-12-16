@@ -64,6 +64,21 @@
       <button id="allow">Allow checks and scrolling · 5 min</button>
       <button id="revoke" hidden>Revoke checks and scrolling</button>
     </section>
+    <section id="reader" hidden>
+      <h2>Research this page</h2>
+      <form id="readerGrant" autocomplete="off">
+        <p>Share filtered page text with this project’s models and approved fallbacks. The agent may search, scroll, jump to headings and expand details for up to 12 steps. Page scripts can react to these actions.</p>
+        <label class="consent"><input type="checkbox" id="readerConsent" required>
+          I checked this site and account. This page is safe and authorised to share automatically.</label>
+        <label class="consent" id="articleOption"><input type="checkbox" id="articleLinks">
+          Also read linked public articles on this site without cookies.</label>
+        <button type="submit" class="primary">Allow reading · 5 min</button>
+      </form>
+      <div id="readerActive" hidden>
+        <p id="readerInfo"></p>
+        <button id="revokeReader">Stop reading</button>
+      </div>
+    </section>
     <div id="read">
       <button id="selection">Preview selection</button>
       <button id="page">Preview visible text</button>

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Harness · Pair a tab",
-  "version": "0.3.0",
-  "description": "Share approved text, inspect local layouts, fill a saved login or authorise Unlisted uploads on a paired YouTube Studio tab.",
+  "version": "0.4.0",
+  "description": "Give a project temporary reading access, inspect local previews, fill saved logins or allow Unlisted Studio uploads.",
   "permissions": [
     "activeTab",
     "scripting"

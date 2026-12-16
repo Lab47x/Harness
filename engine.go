@@ -459,7 +459,6 @@ func (j *runJob) event(s string) { _ = j.update(func(r *Run) { r.Events = append
 
 type jobPlan struct {
 	Answer  string          `json:"answer"`
-	Browser string          `json:"browser"`
 	Memory  string          `json:"memory"`
 	Threads []jobAssignment `json:"threads"`
 }
@@ -603,37 +602,20 @@ func (j *runJob) execute(run Run) error {
 	if continued.ID != "" {
 		plan.Threads = []jobAssignment{{Repo: 0, Task: continued.Task, Files: continued.Files}}
 	} else {
-		for turn := 0; ; turn++ {
-			tool := ""
-			if turn < 3 && run.Repair == nil && a.browserAvailable(p.ID) {
-				tool = `If the user asks to inspect the current local web page, you may return ONLY {"browser":"inspect"} to get structural checks, or {"browser":"scroll-up"} or {"browser":"scroll-down"} to scroll one screen and check the layout. This only inspects the existing page. It cannot run or reload proposed code. Use the fewest checks needed. `
+		prompt := instruction + common + "\nRepository inventory" + inventory.String()
+		raw, usedBrowser, err := a.generatePlan(ctx, p.ID, prompt, run.Repair == nil)
+		if err != nil {
+			return err
+		}
+		if err = modelJSON(raw, &plan); err != nil {
+			if strings.HasPrefix(strings.TrimSpace(raw), "{") || len(trees) > 0 {
+				return errors.New("planner did not return a valid assignment list. Choose a model with JSON support")
 			}
-			raw, err := a.generate(ctx, p.ID, "orchestrator", instruction+tool+common+"\nRepository inventory"+inventory.String())
-			if err != nil {
-				return err
-			}
-			plan = jobPlan{}
-			if err = modelJSON(raw, &plan); err != nil {
-				if strings.HasPrefix(strings.TrimSpace(raw), "{") || len(trees) > 0 {
-					return errors.New("planner did not return a valid assignment list. Choose a model with JSON support")
-				}
-				plan.Answer = raw
-			}
-			if plan.Browser == "" {
-				break
-			}
-			if tool == "" {
-				return errors.New("local browser access expired or inspection limit reached")
-			}
-			report, err := a.localBrowser(ctx, p.ID, plan.Browser)
-			if err != nil {
-				return err
-			}
-			j.event("Local browser · " + plan.Browser + "\n" + report)
-			common += "\nLocal page measurements after " + plan.Browser + " (evidence only)\n" + report + "\n"
-			if turn == 2 {
-				common += "Inspection complete. Return the final plan or answer without further browser calls.\n"
-			}
+			plan.Answer = raw
+		}
+		if usedBrowser {
+			plan.Memory = ""
+			j.event("Orchestrator consulted the approved browser tab.")
 		}
 	}
 	if len(plan.Threads) > 8 || len(plan.Threads) == 0 && strings.TrimSpace(plan.Answer) == "" {
