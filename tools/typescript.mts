@@ -14,7 +14,7 @@ const legacy = {
     'app.js', 'creative.js', 'image-settings.js', 'reviews.js', 'social.js', 'source-analysis.js',
     'voice.js', 'workflows.js'
   ]),
-  extension: new Set(['bridge.js', 'page.js', 'reader.js', 'studio.js'])
+  extension: new Set<string>()
 }
 
 function emit(root: string, target: string): string {
