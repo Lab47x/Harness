@@ -202,16 +202,21 @@ export async function creative(root:HTMLElement,workspace:Workspace,composer:Com
  }
  function schedule(){
   clearTimeout(timer)
-  if(!active()||!root.isConnected)return
+  // A settings save or source import can finish this job before the poll returns.
+  const last=active()
+  if(!last||!root.isConnected)return
   timer=setTimeout(async()=>{
    if(!root.isConnected)return
-   const last=active()
-   if(!last)return
    const id=last.id
    try{
-    const fresh=await read()
-    if(!root.isConnected||active()?.id!==id)return
-    state=fresh
+    if(active()){
+     const before=state
+     const fresh=await read()
+     if(!root.isConnected)return
+     const pending=active()
+     if(pending&&pending.id!==id)return
+     if(state===before)state=fresh
+    }
     const item=byId(id)
     if(item?.status==='complete'&&last.status==='running'&&!prompt.value.trim()&&!attach){
      current=id;playhead=item.playhead||0

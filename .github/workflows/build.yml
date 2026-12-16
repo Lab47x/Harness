@@ -58,6 +58,13 @@ jobs:
       - name: Check paired browser research in isolated Chrome
         if: runner.os == 'Linux'
         run: node tools/reader-test.mts
+      - name: Verify the packaged extension revokes access on navigation
+        if: runner.os == 'Linux'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/harness-test-browsers
+        run: |
+          ./node_modules/.bin/playwright-core install --no-shell chromium
+          node tools/worker-pair-integration.mts
       - name: Test
         shell: bash
         run: |

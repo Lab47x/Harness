@@ -68,6 +68,45 @@ try{
  await page.evaluate(()=>window.submit())
  assert.equal(record(requests[1]).parentId,'')
  assert.equal(record(requests[1]).fresh,true)
+
+ const render={id:'render',kind:'video',createdAt:item.createdAt}
+ const running={...state,items:[{...render,status:'running'},...state.items]}
+ const finished={...state,items:[{...render,status:'complete'},...state.items]}
+ const media='https://revision.invalid/api/media'
+ const stop=page.getByRole('button',{name:'Stop',exact:true})
+ const youtube=page.getByRole('button',{name:'YouTube',exact:true})
+ await page.clock.install({time:0})
+ await page.clock.pauseAt(60_000)
+ await page.route(media+'*',route=>route.fulfill({json:route.request().method()==='GET'?running:finished}))
+ for(const inFlight of [false,true]){
+  await page.reload()
+  await stop.waitFor()
+  assert.equal(await youtube.isDisabled(),true)
+  assert.equal(await version.inputValue(),'latest')
+  const release=Promise.withResolvers<void>()
+  if(inFlight){
+   // Keep the poll's running snapshot until the settings save has finished.
+   await page.route(media+'?*',async route=>{
+    await release.promise
+    await route.fulfill({json:running})
+   },{times:1})
+   const started=page.waitForRequest(media+'?*')
+   await page.clock.fastForward(2000)
+   await started
+  }
+  await page.getByRole('button',{name:'Image model and key'}).click()
+  await page.getByRole('button',{name:'Save image providers'}).click()
+  await page.getByText('Image providers saved').waitFor()
+  if(inFlight){
+   const stale=page.waitForResponse(media+'?*')
+   release.resolve()
+   await (await stale).finished()
+  }else await page.clock.fastForward(2000)
+  await stop.waitFor({state:'detached'})
+  assert.equal(await youtube.isEnabled(),true)
+  assert.equal(await version.inputValue(),'render')
+  console.log('Render completed by settings save '+(inFlight?'during':'before')+' the poll passed')
+ }
  assert.deepEqual(errors,[])
  console.log('Revision source selection, mode changes, stale files and independent approvals passed')
 }finally{await browser.close()}

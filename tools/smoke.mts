@@ -99,7 +99,36 @@ try{
  await page.getByText('Use the release checklist.',{exact:true}).first().waitFor()
  await page.waitForSelector('dialog .removed')
  await close()
+ // Simulate a saved project whose only configured role is the worker.
+ await page.route(new URL('/api/providers',host).href,route=>{
+  const settings=record(route.request().postDataJSON())
+  assert(Array.isArray(settings.providers))
+  for(const item of settings.providers){
+   const provider=record(item)
+   if(provider.kind!=='local')continue
+   const roles=record(provider.roles)
+   delete roles.orchestrator
+   delete roles.reviewer
+  }
+  return route.continue({postData:JSON.stringify(settings)})
+ },{times:1})
  await localProvider()
+ await page.reload()
+ assert.equal((await page.getByTitle('Orchestrator model').innerText()).trim(),'Orchestrator')
+ assert.equal((await page.getByTitle('Thread model').innerText()).trim(),'test-only')
+ await page.fill('#prompt','Check missing orchestrator')
+ await click('.submit')
+ const partial=page.locator('.model-card').filter({hasText:'Local server'})
+ await partial.locator('summary strong').click()
+ assert.equal(await partial.locator('[data-role=thread] [data-use]').isChecked(),true)
+ for(const role of ['orchestrator','reviewer']){
+  const row=partial.locator(`[data-role=${role}]`)
+  assert.equal(await row.locator('[data-use]').isChecked(),false)
+  await row.locator('[data-use]').check()
+  await row.locator('[data-model]').fill('test-only')
+ }
+ await doIt('apply')
+ await page.waitForSelector('#prompt')
  await page.fill('#prompt','Explore the project documentation.')
  await click('.submit')
  await page.getByText('Read the committed project guide.',{exact:true}).first().waitFor()
