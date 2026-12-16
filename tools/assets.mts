@@ -1,7 +1,6 @@
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs'
 
-// Some UI controls select their glyph dynamically. Also keep all literal icon
-// names referenced by the shipped modules, including the generated ones.
+// Required UI glyphs include names chosen dynamically by controls.
 const names = new Set([
   'arrow-down', 'arrow-left', 'arrow-right', 'arrow-up', 'arrow-up-right', 'audio-lines', 'audio-waveform', 'blocks', 'book-open',
   'book-open-text', 'bookmark', 'bot', 'bot-message-square', 'box', 'boxes', 'brain', 'brain-circuit', 'brush',
@@ -10,16 +9,22 @@ const names = new Set([
   'command', 'compass', 'copy', 'corner-down-left', 'cpu', 'download', 'earth', 'ellipsis', 'external-link',
   'eye', 'eye-off', 'file-code', 'file-diff', 'file-image', 'file-plus', 'file-text', 'files', 'flask-conical',
   'folder', 'folder-code', 'folder-git-2', 'folder-kanban', 'folder-open', 'folder-plus', 'folder-search', 'folders', 'git-branch',
-  'git-commit-horizontal', 'git-fork', 'git-merge', 'git-pull-request', 'github', 'gitlab', 'globe', 'globe-2', 'grip-vertical',
+  'git-commit-horizontal', 'git-fork', 'git-merge', 'git-pull-request', 'globe', 'grip-vertical',
   'hammer', 'headphones', 'history', 'image', 'images', 'key-round', 'keyboard', 'layers', 'layers-2',
-  'layers-3', 'layout-grid', 'lightbulb', 'link', 'list', 'list-filter', 'list-start', 'loader-circle', 'lock',
+  'layout-grid', 'lightbulb', 'link', 'list', 'list-filter', 'list-start', 'loader-circle', 'lock',
   'lock-keyhole', 'log-in', 'log-out', 'message-circle', 'message-square', 'mic', 'mic-off', 'minus', 'moon',
   'mountain', 'network', 'palette', 'panel-left', 'panel-left-close', 'panel-right', 'panel-right-open', 'paperclip', 'pause',
-  'pencil', 'play', 'plus', 'redo-2', 'refresh-cw', 'resize', 'rotate-ccw', 'rotate-ccw-clock', 'save',
+  'pencil', 'play', 'plus', 'redo-2', 'refresh-cw', 'rotate-ccw', 'rotate-ccw-clock', 'save',
   'search', 'server', 'settings', 'settings-2', 'share-2', 'shield', 'shield-check', 'sliders-horizontal', 'sparkle',
-  'sparkles', 'square-arrow-out-up-right', 'square-pen', 'square-terminal', 'sun', 'terminal-square', 'test-tubes', 'text-search', 'trash-2',
-  'tree-pine', 'triangle-alert', 'undo-2', 'upload', 'user', 'user-round', 'video', 'wand-sparkles', 'workflow',
+  'sparkles', 'square-pen', 'square-terminal', 'sun', 'test-tubes', 'text-search', 'trash-2',
+  'tree-pine', 'undo-2', 'upload', 'user', 'user-round', 'video', 'wand-sparkles', 'workflow',
   'x', 'zap',
+])
+// Lucide exports these names as aliases without matching module files.
+const aliases = new Map([
+  ['circle-alert', 'circle-exclamation-point'],
+  ['history', 'rotate-ccw-clock'],
+  ['trash-2', 'trash'],
 ])
 const source = readdirSync('web')
   .filter(file => file.endsWith('.js') && file !== 'icons.js')
@@ -41,17 +46,21 @@ function renderNode(node: unknown): string {
 
 const icons: Record<string, string> = {}
 const directory = 'node_modules/lucide/dist/esm/icons'
-for (const file of readdirSync(directory).sort()) {
+const files = new Set(readdirSync(directory))
+// Include literal references from shipped modules as well as required glyphs.
+for (const file of files) {
   if (!file.endsWith('.mjs')) continue
   const key = file.slice(0, -4)
-  if (!names.has(key) && !source.includes(`'${key}'`) && !source.includes(`"${key}"`)) continue
+  if (source.includes(`'${key}'`) || source.includes(`"${key}"`)) names.add(key)
+}
+
+for (const key of [...names].sort()) {
+  const file = `${aliases.get(key) ?? key}.mjs`
+  if (!files.has(file)) throw Error(`Missing required Lucide icon ${key} (${file})`)
   const nodes: unknown = (await import(`../${directory}/${file}`)).default
-  if (!Array.isArray(nodes)) throw Error(`Invalid Lucide icon ${key}`)
+  if (!Array.isArray(nodes) || !nodes.length) throw Error(`Invalid Lucide icon ${key}`)
   icons[key] = nodes.map(renderNode).join('')
 }
-const historyIcon = icons['rotate-ccw-clock']
-if (!historyIcon) throw Error('Missing history icon')
-icons.history = historyIcon
 
 const packages = ['lucide', '@fontsource-variable/inter', '@fontsource/newsreader']
 const licences = packages.map(name => {
