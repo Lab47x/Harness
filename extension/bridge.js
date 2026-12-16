@@ -9,8 +9,26 @@ const stopped = 'Disconnected. Your browser stays signed in.'
 const studioOrigin = 'https://studio.youtube.com'
 const studioTTL = 4*60*60*1000
 const studioID = value => typeof value==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value)
-const studioChannel = url => url.origin===studioOrigin && !url.search && !url.hash ?
+const studioChannel = url => url.origin===studioOrigin && !url.username && !url.password && !url.search && !url.hash ?
   url.pathname.match(/^\/channel\/(UC[a-zA-Z0-9_-]{22})\/?$/)?.[1] : undefined
+
+// Studio can update history twice without replacing the dashboard document.
+// The dialog route is never eligible for pairing, a probe or an idle grant.
+function studioRoute(peer,url) {
+  const session=peer.studio
+  if (!peer.channel || url.origin!==studioOrigin || url.username || url.password || url.hash) return false
+  if (studioChannel(url)===peer.channel) return true
+  if (!session?.job || Date.now()>=session.until ||
+      url.pathname!=='/channel/'+peer.channel+'/videos/upload') return false
+  const match=url.search.match(/^\?d=ud(?:&udvid=([\w-]{11}))?$/)
+  if (!match) return false
+  if (match[1]) {
+    if (session.busy!=='stage' && session.phase!=='advance') return false
+    if (session.draft && session.draft!==match[1]) return false
+    session.draft=match[1]
+  }
+  return true
+}
 
 function unpair(id,peer=peers.get(id)) {
   if (!peer || peer !== peers.get(id)) return
@@ -24,7 +42,13 @@ function unpair(id,peer=peers.get(id)) {
   chrome.action.setBadgeText({tabId:id,text:''}).catch(()=>{})
 }
 chrome.tabs.onUpdated.addListener((id,info)=>{
-  if (info.status === 'loading' || info.url || info.discarded) unpair(id)
+  if (info.status==='loading' || info.discarded) return unpair(id)
+  if (!info.url) return
+  const peer=peers.get(id)
+  try {
+    if (peer?.studio?.job && studioRoute(peer,new URL(info.url))) return
+  } catch {}
+  unpair(id,peer)
 })
 chrome.tabs.onRemoved.addListener(id=>unpair(id))
 chrome.tabs.onReplaced.addListener((added,removed)=>unpair(removed))
@@ -50,7 +74,7 @@ async function run(id,peer,func,...args) {
   if (func===studioStep) {
     const [channel,job,operation,,until]=args
     const session=peer.studio
-    if (peer.private || !channel || peer.channel!==channel || studioChannel(url)!==channel ||
+    if (peer.private || !channel || peer.channel!==channel || !studioRoute(peer,url) ||
         Date.now()>=until || (operation==='probe' ? session || job!=='' :
           !session || session.job!==job || session.until!==until || session.busy!==operation)) throw Error()
   }
@@ -139,6 +163,7 @@ async function studioRequest(id,peer,msg) {
 
   if (operation==='start' && !session.job && !session.used.has(job)) {
     session.job=job
+    session.draft=null
     session.used.add(job)
     session.phase='start'
   }
@@ -154,6 +179,7 @@ async function studioRequest(id,peer,msg) {
     return block(typeof result.reason==='string' ? result.reason.slice(0,180) : 'Check the draft in Studio.')
   if (result?.state==='saved' && operation==='advance' &&
       typeof result.videoId==='string' && /^[\w-]{11}$/.test(result.videoId)) {
+    if (session.draft && session.draft!==result.videoId) return block('Studio draft and receipt differ.')
     session.job=null
     session.phase=null
     return reply('saved',undefined,result.videoId)
@@ -276,9 +302,9 @@ async function handle({id,kind,code,mode,previewId,channel,authorised}) {
   const peer=peers.get(id)
   if (kind==='status') {
     if (peer?.channel) {
-      let current
-      try {current=studioChannel(await currentTab(id))} catch {}
-      if (current!==peer.channel) unpair(id,peer)
+      let valid=false
+      try {valid=studioRoute(peer,await currentTab(id))} catch {}
+      if (!valid) unpair(id,peer)
       else if (peer.studio && peer.studio.until<=Date.now()) revokeStudio(id,peer)
     }
     return status(peers.get(id))

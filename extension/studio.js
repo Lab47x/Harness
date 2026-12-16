@@ -20,9 +20,21 @@ async function studioStep(channel,job,op,payload,until) {
       'Studio access expired. Review the draft.')
     check(window===window.top && window.isSecureContext && !document.hidden &&
       location.origin==='https://studio.youtube.com' && !location.username && !location.password &&
-      /^UC[\w-]{22}$/.test(channel) && location.pathname.split('/')[2]===channel &&
-      /^\/channel\/UC[\w-]{22}(?:\/|$)/.test(location.pathname),
+      /^UC[\w-]{22}$/.test(channel) && !location.hash,
       'Keep the approved YouTube Studio channel active.')
+    // Recheck inside the pinned document, including after async file hashing.
+    // A history update can occur between the worker's check and injection.
+    const dashboard='/channel/'+channel
+    if ((location.pathname!==dashboard && location.pathname!==dashboard+'/') || location.search) {
+      const route=location.search.match(/^\?d=ud(?:&udvid=([\w-]{11}))?$/)
+      check(op!=='probe' && task?.opened && location.pathname===dashboard+'/videos/upload' && route,
+        'Unexpected Studio upload address.')
+      if (route[1]) {
+        check(['staged','submitted'].includes(task.phase) && (!task.draft || task.draft===route[1]) &&
+          (!task.videoId || task.videoId===route[1]),'The Studio draft changed.')
+        task.draft=route[1]
+      }
+    }
     check(!document.querySelector('input[type=password],input[autocomplete="one-time-code"],iframe[src*="/recaptcha/"],iframe[src*="accounts.google.com/signin"]') &&
       !/(challenge|sign[-_]?in|verification|reauth)/i.test(location.pathname.slice(33)),
       'Finish verification privately in Studio.')
@@ -336,7 +348,7 @@ async function studioStep(channel,job,op,payload,until) {
       if (!receipt || root) return working
       const resultID=linkID(receipt,true)
       if (!resultID) return working
-      check(resultID===task.videoId,'Studio returned a different video link. Check the channel.')
+      check(resultID===task.videoId && (!task.draft || task.draft===resultID),'Studio returned a different video link. Check the channel.')
       const state=one(receipt,'#visibility,.visibility,#video-visibility,[aria-label="Visibility" i]')
       check(state && /^(?:visibility\s*:?\s*)?unlisted$/i.test(label(state)),
         'Studio did not confirm Unlisted. Check visibility in Studio.')
@@ -356,7 +368,7 @@ async function studioStep(channel,job,op,payload,until) {
       el=>displayed(el)&&!!label(el)),'Resolve the Studio warning in the browser.')
     const id=linkID(root)
     if (id) {
-      check(!task.videoId||task.videoId===id,'The video being edited changed.')
+      check((!task.videoId||task.videoId===id) && (!task.draft||task.draft===id),'The video being edited changed.')
       task.videoId=id
     }
     if (!task.detailsDone) {

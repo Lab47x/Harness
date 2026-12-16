@@ -287,7 +287,7 @@ async function pairedStudio() {
 }
 
 test('Studio opt-in requires the exact dashboard, visible signed-in UI and explicit permission',async()=>{
-  for(const url of [dashboard+'/videos',dashboard+'a',dashboard+'?access=1',dashboard+'#signin',
+  for(const url of [dashboard+'/videos',dashboard+'/videos/upload?d=ud',dashboard+'a',dashboard+'?access=1',dashboard+'#signin',
     'https://studio.youtube.com.example/channel/'+channel,'https://www.youtube.com/channel/'+channel]) {
     const f=fixture(url)
     await f.pair()
@@ -335,6 +335,53 @@ test('Studio bridge binds the exact grant, origin, channel, upload and visibilit
   assert.equal(studioReply(f).state,'blocked')
   assert.equal(f.injections.at(-1).args[1],'JOB_A')
   assert.equal(f.injections.at(-1).args[2],'abort')
+})
+
+const uploadRoute=dashboard+'/videos/upload?d=ud'
+const draftRoute=uploadRoute+'&udvid=A1b2c3D_9-0'
+function changeRoute(f,url,extra={}) {
+  f.page.location.href=url
+  f.events.update(tabId,{url,...extra})
+}
+test('only an active job can follow Studio history in the pinned document',async()=>{
+  const f=await pairedStudio()
+  f.page.step=async()=>{changeRoute(f,uploadRoute);return {state:'working'}}
+  await f.studio('start')
+  assert.equal(f.closed(),false)
+  assert.equal((await f.send('status')).uploading,true)
+  f.page.step=async()=>({state:'ok'})
+  await f.studio('start')
+  await f.studio('chunk',{payload:{kind:'video',offset:0,data:'YQ=='}})
+  f.page.step=async()=>{changeRoute(f,draftRoute);return {state:'ok'}}
+  await f.studio('stage')
+  assert.equal((await f.send('status')).uploading,true)
+  f.page.step=async()=>({state:'saved',videoId:'A1b2c3D_9-0'})
+  await f.studio('advance')
+  assert.equal(studioReply(f).state,'saved')
+  assert.ok(f.injections.slice(1).every(x=>x.doc==='document-1'))
+})
+test('Studio route changes reject idle grants, reloads, unknown parameters and document swaps',async()=>{
+  const idle=await pairedStudio()
+  changeRoute(idle,uploadRoute)
+  assert.equal(idle.closed(),true)
+  for (const url of [uploadRoute+'/other',uploadRoute+'&d=ud',uploadRoute+'&token=extra',
+    uploadRoute.replace(channel,'UC'+'Z'.repeat(22)),uploadRoute+'#fragment',draftRoute,
+    uploadRoute.replace('studio.youtube.com','other.test'),uploadRoute.replace('?d=ud','?d=other')]) {
+    const f=await pairedStudio()
+    await f.studio('start')
+    changeRoute(f,url)
+    assert.equal(f.closed(),true,url)
+  }
+  const reload=await pairedStudio()
+  await reload.studio('start')
+  changeRoute(reload,uploadRoute,{status:'loading'})
+  assert.equal(reload.closed(),true)
+  const swapped=await pairedStudio()
+  await swapped.studio('start')
+  changeRoute(swapped,uploadRoute)
+  swapped.page.documentId='another'
+  await swapped.studio('stage')
+  assert.equal(studioReply(swapped).state,'blocked')
 })
 
 test('Studio transfer passes polling steps once and returns only the receipt ID',async()=>{

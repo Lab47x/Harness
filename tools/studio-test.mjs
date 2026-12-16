@@ -10,6 +10,8 @@ import test from 'node:test'
 const script=readFileSync(new URL('../extension/studio.js',import.meta.url),'utf8')
 const channel='UC'+'a'.repeat(22),job='local-fixture'
 const url='https://studio.youtube.com/channel/'+channel
+const uploadUrl=url+'/videos/upload?d=ud'
+const draftUrl=uploadUrl+'&udvid=ABCDEFGHIJK'
 const video=Buffer.from('synthetic media, no external files')
 const thumbnail=Buffer.from('synthetic image')
 const hash=buf=>createHash('sha256').update(buf).digest('hex')
@@ -35,8 +37,13 @@ const log=window.log={save:0,publish:0,clicks:0}
 $('#create-icon').onclick=()=>{
   mount.innerHTML='<ytcp-text-menu><tp-yt-paper-item id="text-item-0">Upload videos</tp-yt-paper-item></ytcp-text-menu>'
   $('#text-item-0').onclick=()=>{
+    if(window.mode==='upload-route')history.pushState({},'',location.pathname+'/videos/upload?d=ud')
     mount.innerHTML='<ytcp-uploads-dialog><tp-yt-paper-dialog><ytcp-uploads-file-picker><input type="file" accept="video/*"></ytcp-uploads-file-picker></tp-yt-paper-dialog></ytcp-uploads-dialog>'
-    $('input').onchange=e=>{log.upload=e.target.files[0].size; wizard()}
+    $('input').onchange=e=>{
+      if(window.mode==='upload-route')history.replaceState({},'',location.href+'&udvid=ABCDEFGHIJK')
+      log.upload=e.target.files[0].size
+      wizard()
+    }
   }
 }
 const radio=(n,t,checked=false)=>'<tp-yt-paper-radio-button name="'+n+'" role="radio" aria-checked="'+checked+'">'+t+'</tp-yt-paper-radio-button>'
@@ -96,6 +103,7 @@ function wizard(){
     }
     if(target.id==='done-button'){
       const visibility=$('#privacy [aria-checked=true]').getAttribute('name')
+      if(window.mode==='upload-route')log.visibility=visibility
       if(visibility!=='UNLISTED'||target.innerText!=='Save')log.publish++
       log.save++
       if(window.mode==='pending')return
@@ -140,9 +148,11 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
       return r.result.value
     }
     const begin=async()=>{
+      assert.equal(page.url(),url)
       assert.equal((await call('probe')).state,'ok')
       assert.equal((await call('start')).state,'working')
       assert.equal((await call('start')).state,'working')
+      if(mode==='upload-route')assert.equal(page.url(),uploadUrl)
       assert.equal((await call('start')).state,'ok')
     }
     const transfer=async(buf=video)=>{
@@ -153,7 +163,9 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
           assert.equal((await call('chunk',{kind,data,offset})).state,'ok')
         }
       }
-      return call('stage')
+      const staged=await call('stage')
+      if(mode==='upload-route')assert.equal(page.url(),draftUrl)
+      return staged
     }
     const finish=async()=>{
       assert.equal((await transfer()).state,'ok')
@@ -173,6 +185,30 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
       description:meta.description,tags:meta.tags,audience:'VIDEO_MADE_FOR_KIDS_NOT_MFK',ai:'VIDEO_GEN_AI_DISCLOSURE_YES',closed:true
     })
   })
+  await t.test('Studio history transitions from dashboard to uploader to matching draft permit one Unlisted Save',async()=>{
+    const {finish}=await setup('upload-route')
+    assert.deepEqual(await finish(),{state:'saved',videoId:'ABCDEFGHIJK'})
+    const log=await page.evaluate(()=>window.log)
+    assert.equal(log.save,1)
+    assert.equal(log.visibility,'UNLISTED')
+    assert.equal(log.publish,0)
+  })
+  for(const [change,route] of [
+    ['changed channel',draftUrl.replace(channel,'UC'+'b'.repeat(22))],
+    ['unexpected query',draftUrl+'&unexpected=1'],
+    ['mismatched udvid',draftUrl.replace('ABCDEFGHIJK','ZZZZZZZZZZZ')]
+  ]){
+    await t.test('Studio uploader blocks '+change+' before Save',async()=>{
+      const {transfer,call}=await setup('upload-route')
+      assert.equal((await transfer()).state,'ok')
+      await page.evaluate(next=>history.replaceState({},'',next),route)
+      assert.equal(page.url(),route)
+      assert.equal((await call('advance')).state,'blocked')
+      const log=await page.evaluate(()=>window.log)
+      assert.equal(log.save,0)
+      assert.equal(log.publish,0)
+    })
+  }
   await t.test('different channel, sign-in and altered declarations block before upload',async()=>{
     const {call}=await setup()
     assert.equal((await call('probe',{},'UC'+'b'.repeat(22))).state,'blocked')
