@@ -8,10 +8,10 @@ node tools/desktop-benchmark.mts --runs=3 --seconds=22 > native.json
 
 Each round starts the app twice, alternating the order of the two profiles. The default three rounds take about two and a half minutes plus build time. A quick smoke test can use `--runs=1 --seconds=3`. The supported ranges are 1–20 rounds and 3–120 idle seconds. Use at least 22 seconds to cover a scheduler tick.
 
-For an additional loopback test, install the existing JavaScript development dependencies and Chrome, then run the web probe. It opens a new headless browser with a disposable profile. It rejects page requests outside the app origin, fails on page exceptions and verifies that a missing app header, a stale session, a foreign origin on session creation and a write with an invalid session are denied. Use synthetic data only. This check does not audit the vault or test real account access.
+For an additional loopback test, install the project’s development dependencies and Chrome, then run the web probe. It opens a new headless browser with a disposable profile. It rejects page requests outside the app origin, fails on page exceptions and verifies that a missing app header, a stale session, a foreign origin on session creation and a write with an invalid session are denied. Use synthetic data only. This check does not audit the vault or test real account access.
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 node tools/desktop-benchmark.mts --web --runs=1 --seconds=3 > web.json
 ```
 

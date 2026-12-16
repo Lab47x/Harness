@@ -59,15 +59,22 @@ go test ./...
 
 The archive appears in `dist/`. Run `Harness -verify-ui` using the packaged executable to check that the native webview reaches the composer and exits. This check creates a temporary app data directory. It does not access a microphone or sign in.
 
-### Edit the web interface
+### Edit the TypeScript sources
 
-The app is moving to strict TypeScript one feature at a time. Edit migrated modules in `src/web/`. Their generated counterparts in `web/` ship inside the Go binary. Other modules still live directly in `web/`. The compiler and Node types are development dependencies only.
+The desktop frontend, browser extension, review runner and development tools use strict TypeScript. Go embeds the checked-in web assets and review runner. The desktop build and installed app need no Node or TypeScript installation.
+
+| Edit | Runtime |
+| --- | --- |
+| [Desktop modules](src/web/) | ES modules in `web/` |
+| [Browser extension](src/extension/) | Classic scripts in `extension/` |
+| [Review runner](src/runner/review_journey.cts) | CommonJS in `review_journey.cjs`, executed inside the review container |
+| [Development tools](tools/) | Node executes the `.mts` files directly |
 
 1. Run `npm ci --ignore-scripts` after checkout or a lockfile change.
 2. Edit the source and run `npm run generate`. When adding an icon, run `npm run assets` to regenerate both scripts and icons.
-3. Run `npm run typecheck` to check the Node tools and compare fresh web and extension compilations, icons and licences with the checked-in outputs. This command never rewrites them. Commit both source and generated output in the same PR.
+3. Run `npm run typecheck` to check the Node tools and compare fresh desktop, extension and review runner compilations, icons and licences with the checked-in outputs. This command never rewrites them. Commit both source and generated output in the same PR.
 
-For example, [Dictation cleanup](src/web/voice-text.ts) produces `web/voice-text.js`. Run `node --test tools/voice-test.mts` to exercise the shipped module. When migrating another file, remove its filename from the legacy list in [the generator](tools/typescript.mts), mark its generated output in `.gitattributes` and use relative `.js` imports. Keep TypeScript, fixtures and source maps outside the embedded `web/` directory.
+For example, [Dictation cleanup](src/web/voice-text.ts) produces `web/voice-text.js`. Run `node --test tools/voice-test.mts` to exercise the shipped module. Use relative `.js` imports between web modules. The [generator](tools/typescript.mts) compiles outside the packaged directories and checks for stale or unexpected scripts. Keep TypeScript, fixtures and source maps outside the embedded `web/` directory.
 
 The [desktop transport](src/web/transport.ts) keeps the session token private to requests. The [Studio grant decoder](src/web/studio-grant.ts) checks Project browser status. Run `npm run test:modules` for the desktop and extension tests, and `go test -run TestStudioGrantHTTPStatus .` for the matching Go handler. The Node tests use `#web/` imports to check TypeScript source types and execute the generated JavaScript.
 
