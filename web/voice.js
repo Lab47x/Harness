@@ -1,0 +1,491 @@
+import {api, icon, esc, toast} from './ui.js'
+
+const endpoint='/api/voice'
+const projectID=()=>window.currentProject?.id||''
+const settings=id=>api(endpoint+'?projectId='+encodeURIComponent(id))
+const languages='auto en-GB en-US en-AU en fr fr-CA es es-MX de it pt-BR pt-PT ar he fa ur zh ja ko hi ta te tr nl pl uk ru bn id vi sv no da fi el cs hu ro th sw cy'.split(' ')
+const defaultKeys={hold:'Ctrl+Shift+Space',toggle:'Alt+Shift+D'}
+const txt=x=>esc(String(x??''))
+const opt=(value,label,selected)=>`<option value="${txt(value)}"${value===selected?' selected':''}>${txt(label)}</option>`
+const button=(action,label,glyph='',style='')=>`<button type="button" class="btn sm ${style}" data-speech="${action}">${glyph?icon(glyph,14):''}${label}</button>`
+const sensitive='[data-sensitive], [data-no-voice], [inert], form:has(input[type="password"])'
+const sensitiveName=/(pass(word|phrase|code)?|secret|token|api[-_ ]?key|private[-_ ]?key|cc-|card|cvc|cvv|payment|one.time|otp|pin.code|recovery|sign.in|log.in|authenticat|import)/i
+const privateScreen=()=>document.hidden||!!document.querySelector('[data-sensitive],input[type="password"]:not([hidden])')
+function canDictate(el) {
+  if(!el?.matches?.('textarea,input')||el.disabled||el.readOnly||el.closest(sensitive))return false
+  if(el.tagName==='INPUT'&&!['text','search','url','tel'].includes(el.type))return false
+  return !sensitiveName.test([el.name,el.id,el.autocomplete,el.placeholder,el.getAttribute('aria-label')].join(' '))
+}
+function langName(code) {
+  if(code==='auto')return 'Detect automatically'
+  try{return new Intl.DisplayNames(['en'],{type:'language'}).of(code)}catch{return code}
+}
+function langOptions(c,full=false) {
+  const preferred=c.preferred.split(',').map(x=>x.trim()).filter(x=>/^[a-z]{2,3}(-[A-Z]{2})?$/.test(x))
+  return [...new Set(['auto',...preferred,c.language,...(full?languages:[])])].map(x=>opt(x,langName(x),c.language)).join('')
+}
+function shortcut(e) {
+  const key=e.code.replace(/^(Key|Digit)/,'')
+  if(!/^(Space|[A-Z0-9]|F\d+)$/.test(key)||!(e.ctrlKey||e.altKey||e.metaKey))return ''
+  return [e.ctrlKey&&'Ctrl',e.metaKey&&'Meta',e.altKey&&'Alt',e.shiftKey&&'Shift',key].filter(Boolean).join('+')
+}
+
+let bound=false,keys=defaultKeys,active,last,mic,edit,bar
+const drafts=[]
+function clearEdit(){
+  edit?.el.remove()
+  edit=null
+}
+function resetVoice(){
+  stop(true)
+  clearEdit()
+  drafts.length=0
+  last=null
+  mic?.remove()
+}
+export async function initVoice() {
+  if(!bound) {
+    bound=true
+    let previousTick=Date.now()
+    const resumeCheck=()=>{
+      const now=Date.now()
+      if(now-previousTick>15000||now<previousTick){
+        stop(true)
+        clearEdit()
+        window.dispatchEvent(new Event('harness-suspended'))
+      }
+      previousTick=now
+    }
+    setInterval(resumeCheck,3000)
+    window.addEventListener('focus',resumeCheck,true)
+    document.addEventListener('keydown',resumeCheck,true)
+    mic=document.createElement('button')
+    mic.type='button'
+    mic.className='voice-launch icon-btn'
+    mic.dataset.voice=''
+    mic.title='Dictate into this field'
+    mic.setAttribute('aria-label',mic.title)
+    mic.innerHTML=icon('mic',16)
+    mic.onclick=toggleVoice
+    document.addEventListener('focusin',e=>{
+      if(privateScreen()||e.target.closest('[data-sensitive]')){
+        last=null
+        mic.remove()
+        stop(true)
+        clearEdit()
+        return
+      }
+      if(canDictate(e.target)){
+        last=e.target
+        if(!active)placeMic()
+      }else if(!e.target.closest('[data-voice],.voice-strip'))mic.remove()
+    })
+    document.addEventListener('pointerdown',e=>{
+      if(e.target.closest('[data-voice]'))e.preventDefault()
+    },true)
+    document.addEventListener('keydown',e=>{
+      if(e.key==='Escape'&&active){e.preventDefault();e.stopPropagation();stop(true);return}
+      if(!canDictate(e.target)||privateScreen()||e.target.dataset.shortcut)return
+      const code=shortcut(e)
+      if(!code||(code!==keys.hold&&code!==keys.toggle))return
+      e.preventDefault()
+      e.stopPropagation()
+      if(e.repeat)return
+      if(code===keys.hold){if(!active)start(e.target,e.code)}
+      else toggleVoice()
+    },true)
+    document.addEventListener('keyup',e=>{
+      if(active?.key&&(e.code===active.key||/^(Alt|Meta|Control|Shift)/.test(e.code)))stop()
+    },true)
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){stop(true);clearEdit();mic.remove()}})
+    window.addEventListener('blur',()=>{if(active?.phase==='record')stop(true)})
+    window.addEventListener('resize',placeMic)
+    document.addEventListener('scroll',placeMic,true)
+    new MutationObserver(()=>{
+      if((active||last||edit)&&privateScreen()){
+        stop(true);clearEdit();last=null;mic.remove()
+      }else if(last&&!last.isConnected)mic.remove()
+    }).observe(document.body,{childList:true,subtree:true})
+  }
+  resetVoice()
+  keys=defaultKeys
+  try{const s=await settings('');keys={hold:s.config.hold,toggle:s.config.toggle}}catch{/* keyboard input remains available offline */}
+}
+function placeMic() {
+  if(!last?.isConnected||document.activeElement!==last||!canDictate(last)||active||
+     last.parentElement.querySelector('[data-voice]')||last.closest('form')?.querySelector('[data-voice]')){
+    mic.remove()
+    return
+  }
+  const r=last.getBoundingClientRect()
+  if(r.width<100||r.bottom<0||r.top>=innerHeight)return mic.remove()
+  mic.style.left=Math.min(innerWidth-32,r.right-32)+'px'
+  mic.style.top=r.top+Math.min(5,(r.height-26)/2)+'px'
+  const host=last.closest('dialog')||document.body
+  if(!host.contains(mic)||mic.parentNode!==host)host.append(mic)
+}
+function fieldTitle(field){
+  return (field.getAttribute('aria-label')||field.placeholder||field.name||'Text field').slice(0,70)
+}
+export function toggleVoice(){
+  if(active){stop();return}
+  if(privateScreen()){toast('Dictation is off on private screens.');return}
+  const field=canDictate(document.activeElement)?document.activeElement:last
+  if(!field?.isConnected||!canDictate(field)||!field.getClientRects().length){toast('Place the cursor in a text field first.');return}
+  field.focus({preventScroll:true})
+  start(field)
+}
+function strip(field) {
+  const el=document.createElement('div')
+  el.className='voice-strip'
+  el.setAttribute('role','status')
+  el.onpointerdown=e=>{if(e.target.closest('button'))e.preventDefault()}
+  ;(field?.closest('dialog')||document.body).append(el)
+  return el
+}
+function closeAudio(s) {
+  clearInterval(s.interval)
+  if(s.node){s.node.onaudioprocess=null;s.node.disconnect()}
+  s.stream?.getTracks().forEach(t=>{t.onended=null;t.stop()})
+  if(s.audio&&s.audio.state!=='closed')s.audio.close().catch(()=>{})
+}
+async function start(field,key) {
+  if(active||privateScreen())return
+  mic.remove()
+  clearEdit()
+  const s=active={
+    field,key,id:projectID(),name:window.currentProject?.name||'Personal',label:fieldTitle(field),
+    original:field.value,start:field.selectionStart,end:field.selectionEnd,
+    phase:'start',frames:[],abort:new AbortController(),level:0,
+    context:field.dataset.voiceContext
+  }
+  bar=strip(field)
+  bar.innerHTML=`${icon('mic',16)} Preparing microphone ${button('cancel','Cancel')}`
+  bar.onclick=e=>{
+    const op=e.target.closest('[data-speech]')?.dataset.speech
+    if(op)stop(op==='cancel')
+  }
+  try {
+    const state=s.state=await settings(s.id)
+    if(active!==s)return
+    const {config,project,providers}=state
+    const cloud=project.provider
+    if(cloud&&!providers[cloud])throw Error('Selected provider unavailable. Check Dictation settings.')
+    if(!cloud&&(!state.installed||!state.modelReady))throw Error('Set up whisper-cli and a model in Dictation before recording.')
+    if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access is unavailable in this window.')
+    s.engine=cloud?'OpenAI · '+providers[cloud]:'On device'
+    s.lang=config.language
+    bar.innerHTML=`<span class="voice-dot"></span><strong>${txt(s.engine)}</strong>
+      <select aria-label="Language">${langOptions(config)}</select>
+      <meter min="0" max="1" value="0" aria-label="Microphone level"></meter>
+      <span class="voice-time">0:00</span>${button('cancel','Cancel')}${button('stop','Done','square','primary')}`
+    bar.querySelector('select').onchange=e=>{s.lang=e.target.value;field.focus({preventScroll:true})}
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true})
+    if(active!==s||privateScreen()||!document.hasFocus()){
+      stream.getTracks().forEach(t=>t.stop())
+      if(active===s)stop(true)
+      return
+    }
+    s.stream=stream
+    stream.getAudioTracks()[0].onended=()=>{if(active===s){stop(true);toast('Microphone disconnected. Recording discarded.')}}
+    const Audio=window.AudioContext||window.webkitAudioContext
+    const audio=s.audio=new Audio()
+    await audio.resume()
+    if(active!==s)return
+    const source=audio.createMediaStreamSource(stream)
+    const node=s.node=audio.createScriptProcessor(4096,1,1)
+    node.onaudioprocess=e=>{
+      const frame=e.inputBuffer.getChannelData(0).slice()
+      s.frames.push(frame)
+      let sum=0
+      for(const x of frame)sum+=x*x
+      s.level=Math.min(1,Math.sqrt(sum/frame.length)*6)
+    }
+    source.connect(node)
+    node.connect(audio.destination)
+    s.phase='record'
+    const then=performance.now()
+    s.interval=setInterval(()=>{
+      if(!bar.isConnected||privateScreen())return stop(true)
+      const n=Math.floor((performance.now()-then)/1000)
+      if(n>=299)return stop()
+      bar.querySelector('meter').value=s.level
+      bar.querySelector('.voice-time').textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0')
+    },100)
+  }catch(err){
+    if(active!==s)return
+    stop(true)
+    toast(err.name==='NotAllowedError'?'Allow microphone access in system or browser settings.':err.message)
+  }
+}
+function pcm64(frames,rate) {
+  if(!frames.length)return ''
+  const width=frames[0].length
+  const ratio=rate/16000
+  const size=Math.floor(frames.length*width/ratio)
+  const data=new Uint8Array(size*2)
+  const view=new DataView(data.buffer)
+  for(let i=0;i<size;i++){
+    let total=0
+    const from=Math.floor(i*ratio),to=Math.max(from+1,Math.floor((i+1)*ratio))
+    for(let j=from;j<to;j++)total+=frames[Math.floor(j/width)][j%width]
+    view.setInt16(i*2,Math.max(-32768,Math.min(32767,Math.round(total*32767/(to-from)))),true)
+  }
+  let binary=''
+  for(let i=0;i<data.length;i+=16384)binary+=String.fromCharCode(...data.subarray(i,i+16384))
+  return btoa(binary)
+}
+async function stop(cancel=false) {
+  const s=active
+  if(!s)return
+  if(!cancel&&s.phase==='transcribe')return
+  if(cancel||s.phase==='start'||privateScreen()){
+    active=null;s.abort.abort();closeAudio(s);s.frames.length=0;bar.remove()
+    return
+  }
+  s.phase='transcribe'
+  closeAudio(s)
+  bar.innerHTML=`${icon('audio-lines',16)} Transcribing · ${txt(s.engine)} ${button('cancel','Cancel')}`
+  try {
+    const pcm=pcm64(s.frames,s.audio.sampleRate)
+    s.frames.length=0
+    const reply=await api(endpoint,{op:'transcribe',projectId:s.id,project:{provider:s.state.project.provider},language:s.lang,pcm},s.abort.signal)
+    if(s!==active||privateScreen())return
+    const clean=cleanSpeech(reply.text,s.state,s.lang)
+    if(!unchanged(s))return keepDraft(s,clean,reply.text)
+    insert(s,clean,reply.text)
+  }catch(err){if(s===active)toast(err.message)}
+  finally{if(s===active){active=null;bar.remove()}}
+}
+function unchanged(s) {
+  const f=s.field
+  return f.isConnected&&f===document.activeElement&&projectID()===s.id&&canDictate(f)&&
+    f.value===s.original&&f.selectionStart===s.start&&f.selectionEnd===s.end&&f.dataset.voiceContext===s.context
+}
+function keepDraft(s,text,raw) {
+  drafts.push({id:s.id,project:s.name,label:s.label,context:s.context,text,raw})
+  toast('The field changed. Your draft is in Dictation for '+s.name+'.')
+}
+function insert(s,clean,raw) {
+  const f=s.field
+  const oldDir=f.getAttribute('dir')
+  const before=s.original.slice(0,s.start),after=s.original.slice(s.end)
+  const padded=value=>(/[\p{L}\p{N}]$/u.test(before)&&/^[\p{L}\p{N}]/u.test(value)?' ':'')+value+
+    (/[\p{L}\p{N}]$/u.test(value)&&/^[\p{L}\p{N}]/u.test(after)?' ':'')
+  const replacement=padded(clean)
+  if(f.maxLength>=0&&before.length+replacement.length+after.length>f.maxLength)return keepDraft(s,clean,raw)
+  if(!document.execCommand?.('insertText',false,replacement)){
+    f.setRangeText(replacement,s.start,s.end,'end')
+    f.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+  if(!f.hasAttribute('dir'))f.dir='auto'
+  const value=f.value
+  const el=strip(f)
+  edit={el}
+  el.innerHTML=`${icon('check',16)} Dictation inserted ${button('undo','Undo','undo-2')}${clean!==raw?button('raw','Use original'):''}${button('dismiss','Dismiss')}`
+  el.onclick=e=>{
+    const op=e.target.closest('[data-speech]')?.dataset.speech
+    if(!op)return
+    clearEdit()
+    if(op==='dismiss')return
+    if(!f.isConnected||f.value!==value||projectID()!==s.id||s.context!==f.dataset.voiceContext) {
+      if(op==='raw')keepDraft(s,raw,raw)
+      else toast('The field has changed. Use its normal undo shortcut.')
+      return
+    }
+    f.focus()
+    f.value=op==='raw'?before+padded(raw)+after:s.original
+    if(oldDir===null)f.removeAttribute('dir')
+    const end=op==='raw'?s.start+padded(raw).length:s.end
+    f.setSelectionRange(op==='raw'?end:s.start,end)
+    f.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+  f.addEventListener('input',()=>{if(edit?.el===el)clearEdit()},{once:true})
+}
+
+// Exact phrase replacement, longest match first. Apply at most once so a
+// snippet cannot invoke another snippet. Project entries override personal ones.
+function lexicon(...lists) {
+  const entries=new Map()
+  for(const list of lists)for(const line of list.split('\n')){
+    const [spoken,...values]=line.trim().split('=>')
+    const key=spoken.trim().toLowerCase()
+    if(!key)continue
+    const value=values.join('=>').trim()||spoken.trim()
+    entries.set(key,value.replaceAll('\\n','\n'))
+  }
+  return entries
+}
+const regions={
+  'en-GB':{'color':'colour','colors':'colours','favorite':'favourite','center':'centre','organize':'organise','behavior':'behaviour'},
+  'en-US':{'colour':'color','colours':'colors','favourite':'favorite','centre':'center','organise':'organize','behaviour':'behavior'}
+}
+const symbols={'comma':',','full stop':'.','question mark':'?','exclamation mark':'!','new line':'\n','open parenthesis':'(','close parenthesis':')','forward slash':'/','underscore':'_'}
+export function cleanSpeech(raw,{config:c,project:p},language) {
+  const entries=lexicon(c.dictionary,c.snippets,p.dictionary,p.snippets)
+  if(!c.literal&&language.startsWith('en')){
+    for(const [k,v] of Object.entries(symbols))if(!entries.has(k))entries.set(k,v)
+  }
+  const phrases=[...entries.keys()].sort((a,b)=>b.length-a.length)
+  const regex=phrases.length?new RegExp('(?<![\\p{L}\\p{N}_./-])('+phrases.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?![\\p{L}\\p{N}_/-])','giu'):null
+  // Keep quotes, code and paths intact, including punctuation and numbers.
+  const parts=raw.split(/("[^"]*"|“[^”]*”|`[^`]*`|\S*[\/_]\S*|\b\w+[.-]\w+\S*)/gu)
+  const text=parts.map((part,i)=>{
+    if(i%2)return part
+    if(c.cleanup==='light'){
+      part=part.replace(/(^|\s)(?:u+m+|u+h+|erm+|hmm+),?\s+/gi,'$1')
+      if(!c.literal&&regions[language])part=part.replace(/\b[a-z]+\b/g,w=>regions[language][w]||w)
+    }
+    return regex?part.replace(regex,k=>entries.get(k.toLowerCase())):part
+  }).join('')
+  if(c.cleanup!=='light')return text
+  const cleaned=text.replace(/ +([,!?;])/g,'$1').replace(/ *\n */g,'\n').trim()
+  return /\p{L}$/u.test(cleaned)&&!c.literal?cleaned+(/^ar/.test(language)?'.':/^zh|^ja/.test(language)?'。':'.'):cleaned
+}
+function dictionary(label,prefix,c) {
+  return `<details><summary>${txt(label)}</summary>
+    <p class="secure-note">One entry per line. Enter a preferred spelling alone or a pronunciation and its replacement separated by =&gt;. Snippets can contain \\n for line breaks.</p>
+    <div class="secure-grid">
+      <label>Vocabulary and substitutions<textarea dir="auto" rows="5" name="${prefix}dictionary" placeholder="GitHub&#10;type script =&gt; TypeScript">${txt(c.dictionary)}</textarea></label>
+      <label>Spoken snippets<textarea dir="auto" rows="5" name="${prefix}snippets" placeholder="my sign off =&gt; Many thanks,">${txt(c.snippets)}</textarea></label>
+    </div></details>`
+}
+export async function renderVoice(root,project) {
+  const id=project?.id||''
+  const page=document.createElement('div')
+  page.className='secure-page'
+  root.replaceChildren(page)
+  const state=await settings(id)
+  if(!page.isConnected)return
+  const {config:c,project:p,installed,providers,modelReady,localOnly}=state
+  const setup=/Mac/.test(navigator.platform)
+    ? 'On macOS, run brew install whisper.cpp with Homebrew.'
+    : /Win/.test(navigator.platform)
+      ? 'On Windows, extract a Windows release from github.com/ggml-org/whisper.cpp/releases. Keep the DLLs with whisper-cli.exe and add its folder to your user Path.'
+      : 'On Linux, install git, CMake and a C++ compiler. Run the commands below, then add the absolute build/bin directory to PATH.'
+  const localDrafts=drafts.filter(d=>d.id===id)
+  page.innerHTML=`<div class="secure-title"><div><h1>Dictation</h1>
+    <p class="secure-note">Speak into any ordinary text field. Review each insertion before you send.</p></div>${icon('audio-lines',24)}</div>
+    ${localDrafts.map((d,i)=>`<section class="secure-box"><h3>Unsent draft · ${txt(d.label)}</h3><p class="secure-note">${txt(d.project)} ${txt(d.context)}</p>
+      <textarea data-draft="${i}" dir="auto" rows="3">${txt(d.text)}</textarea>
+      <div class="secure-row">${button('original','Use original')}${button('discard','Discard draft')}</div></section>`).join('')}
+    <form autocomplete="off">
+      <section class="secure-box">
+        <h3>Speech recognition</h3>
+        <label>Process audio ${project?'in '+txt(project.name):''}<select name="provider">
+          ${opt('','On device · whisper.cpp',p.provider)}
+          ${Object.entries(providers).map(([key,title])=>opt(key,'OpenAI · '+title,p.provider)).join('')}
+          ${p.provider&&!providers[p.provider]?opt(p.provider,'Cloud unavailable',p.provider):''}
+        </select></label>
+        <p class="secure-note">${localOnly?'This workspace is local only.':'Cloud options appear for enabled OpenAI connections with requests available. Providers never switch automatically.'} Audio is discarded after processing.</p>
+        <div data-local>
+          <details ${installed&&modelReady?'':'open'}>
+            <summary>Set up local speech</summary>
+            <p class="secure-note">${txt(setup)} Restart Harness after changing PATH.</p>
+            ${/Mac|Win/.test(navigator.platform)?'':'<pre>git clone https://github.com/ggml-org/whisper.cpp.git\ncd whisper.cpp\ncmake -B build\ncmake --build build -j --config Release</pre>'}
+            <p class="secure-note">Download the multilingual Base model from Hugging Face or choose your own file below. Harness verifies the download before installation. The downloaded model becomes the default local model.</p>
+            <div class="secure-row">${button('download','Download Base · 148 MB','download')}${button('check','Check installation','refresh-cw')}</div>
+          </details>
+          <label>Multilingual model path<div class="secure-row">
+            <input name="model" placeholder="/path/to/ggml-base.bin" spellcheck="false" value="${txt(c.model)}">
+            ${button('choose','Choose file','folder-open')}</div></label>
+          <p class="secure-note" data-install-status>${installed?'whisper-cli detected.':'Install whisper.cpp and put whisper-cli on PATH.'} ${modelReady?'Model file found.':'Choose a multilingual GGML .bin file.'} English-only models require English.</p>
+        </div>
+        <label data-cloud class="secure-check"><input type="checkbox" name="agree"> I approve sending audio to OpenAI for this project. Each recording uses one provider request.</label>
+      </section>
+      <section class="secure-box">
+        <h3>Language and editing</h3>
+        <div class="secure-grid">
+          <label>Language<select name="language">${langOptions(c,true)}</select></label>
+          <label>Quick switch languages<input name="preferred" value="${txt(c.preferred)}" placeholder="en-GB, ar, es"></label>
+        </div>
+        <p class="secure-note">Enter language codes separated by commas. Detection selects one language per recording. Mixed speech depends on the model. Light cleanup includes common US and UK spellings.</p>
+        <div class="secure-grid">
+          <label>Cleanup<select name="cleanup">${opt('verbatim','Verbatim',c.cleanup)}${opt('light','Light punctuation and fillers',c.cleanup)}</select></label>
+          <label class="secure-check"><input type="checkbox" name="literal" ${c.literal?'checked':''}> Keep punctuation names literal</label>
+        </div>
+        ${dictionary('Personal vocabulary and snippets','',c)}
+        ${project?dictionary('Only in '+project.name,'project-',p):''}
+      </section>
+      <section class="secure-box">
+        <h3>Keyboard shortcuts</h3>
+        <div class="secure-grid">
+          <label>Hold to talk<input readonly data-shortcut="hold" name="hold" value="${txt(c.hold)}"></label>
+          <label>Hands-free toggle<input readonly data-shortcut="toggle" name="toggle" value="${txt(c.toggle)}"></label>
+        </div>
+        <p class="secure-note">Focus a shortcut and press a combination with Ctrl, Alt or Command. Escape cancels recording. System shortcuts may take priority.</p>
+      </section>
+      <p class="secure-error" role="alert"></p>
+      <div class="secure-row"><button type="submit" class="btn primary">Save dictation settings</button>${button('keys','Reset shortcuts')}</div>
+    </form>`
+  const form=page.querySelector('form')
+  const field=name=>form.elements.namedItem(name)
+  const warn=message=>{page.querySelector('[role=alert]').textContent=message}
+  const change=()=>{
+    const cloud=field('provider').value
+    page.querySelector('[data-local]').hidden=!!cloud
+    page.querySelector('[data-cloud]').hidden=!cloud
+    field('agree').required=!!cloud
+    field('agree').checked=!!cloud&&p.provider===cloud
+  }
+  change()
+  field('provider').onchange=change
+  page.querySelectorAll('[data-shortcut]').forEach(el=>el.onkeydown=e=>{
+    if(e.key==='Tab'||e.key==='Escape')return
+    e.preventDefault()
+    const code=shortcut(e)
+    if(!code)return
+    if(code===field(el.name==='hold'?'toggle':'hold').value||/^(Ctrl|Meta)\+(A|C|D|F|L|N|P|R|S|T|V|W|X|Y|Z|Space)$/.test(code)){
+      warn('This shortcut conflicts with an existing action. Choose another.')
+      return
+    }
+    warn('')
+    el.value=code
+  })
+  page.querySelectorAll('[data-draft]').forEach(el=>el.oninput=()=>{localDrafts[+el.dataset.draft].text=el.value})
+  page.onclick=async e=>{
+    const op=e.target.closest('[data-speech]')?.dataset.speech
+    if(op==='download'){
+      const b=e.target.closest('button')
+      b.disabled=true
+      b.textContent='Downloading…'
+      try{
+        const {path}=await api(endpoint,{op:'install',projectId:id})
+        field('model').value=path
+        page.querySelector('[data-install-status]').textContent='Model verified and ready for local use.'
+        toast('Local speech model installed.')
+      }catch(err){warn(err.message)}
+      finally{b.disabled=false;b.textContent='Download Base · 148 MB'}
+    }else if(op==='check'){
+      try{
+        const status=await settings(id)
+        page.querySelector('[data-install-status]').textContent=(status.installed?'whisper-cli detected.':'whisper-cli is missing from PATH.')+
+          (status.modelReady?' Saved model found.':' Choose and save a model file.')
+      }catch(err){warn(err.message)}
+    }else if(op==='choose'){
+      try{const file=await api('/api/pick',{file:true});if(file)field('model').value=file}
+      catch(err){warn(err.message)}
+    }else if(op==='keys') {
+      for(const [name,value] of Object.entries(defaultKeys))field(name).value=value
+    }else if(op==='discard'||op==='original'){
+      const box=e.target.closest('section'),el=box.querySelector('textarea')
+      const d=localDrafts[+el.dataset.draft]
+      if(op==='discard'){drafts.splice(drafts.indexOf(d),1);box.remove()}
+      else el.value=d.text=d.raw
+    }
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    const config={},projectSettings={provider:field('provider').value}
+    for(const key of Object.keys(c))config[key]=key==='literal'?field(key).checked:field(key).value
+    for(const key of ['dictionary','snippets'])projectSettings[key]=field('project-'+key)?.value||''
+    if(config.hold===config.toggle)return warn('Shortcuts must be different.')
+    if(!config.preferred.split(',').every(k=>!k.trim()||/^[a-z]{2,3}(-[A-Z]{2})?$/.test(k.trim())))return warn('Use language codes such as en-GB or ar.')
+    try{
+      await api(endpoint,{op:'save',projectId:id,config,project:projectSettings})
+      keys={hold:config.hold,toggle:config.toggle}
+      toast('Dictation settings saved.')
+      if(page.isConnected)await renderVoice(root,project)
+    }catch(err){warn(err.message)}
+  }
+}

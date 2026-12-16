@@ -1,0 +1,196 @@
+import {api,esc,icon,btn,ib,modal,closeModal,toast,$,$$,options,fields,foot,shortDate} from './ui.js'
+const roles=['orchestrator','thread','reviewer']
+const noteList=notes=>notes.map(n=>`<div class="note"><p class="prose ${n.deleted?'removed':''}">${esc(n.text)}</p><div class="line"><small>${n.learned?'Learned':'Saved'} · ${shortDate(n.when)}</small><span class="space"></span>${n.deleted?'':`<button class="link" data-edit-note="${n.id}">Edit</button>`}<button class="link" data-note="${n.id}">${n.deleted?'Restore':'Forget'}</button></div></div>`).join('')
+export async function memory({project:p,showProject}){
+ const path='/api/memory?project='+p.id
+ const m=modal('Project memory',`<div class="line"><strong>${esc(p.name)}</strong><button class="link" id="instructions">Edit instructions</button></div>
+ <p class="hint prose">${esc(p.instructions||'No project instructions yet.')}</p>
+ <label class="checkrow"><input type="checkbox" id="learn" ${p.noMemory?'':'checked'}> Use and learn project memory</label>
+ <form><textarea name="text" placeholder="Remember a decision or preference…" rows="3" required></textarea><div class="actions"><button type="button" class="link" id="cancelEdit" hidden>Cancel edit</button><button class="btn primary">Save note</button></div></form><div class="notes"></div>`,530)
+ const list=$('.notes',m),form=$('form',m),cancel=$('#cancelEdit',m)
+ let editing='',notes=[]
+ const reset=()=>{editing='';form.reset();cancel.hidden=true}
+ cancel.onclick=reset
+ const draw=data=>{notes=data;list.innerHTML=noteList(data)||'<p class="hint">New threads will see the notes you save here.</p>'}
+ draw(await api(path))
+ if(!list.isConnected)return
+ $('#instructions',m).onclick=()=>showProject(p.kind,p)
+ $('#learn',m).onchange=async e=>{const res=await api('/api/projects',{...p,noMemory:!e.target.checked});Object.assign(p,res)}
+ list.onclick=async e=>{
+  const {note,editNote}=e.target.dataset
+  if(note){draw(await api(path,{id:note}));if(note===editing)reset()}
+  if(editNote){
+   editing=editNote
+   form.elements.text.value=notes.find(n=>n.id===editing).text
+   form.elements.text.focus()
+   cancel.hidden=false
+  }
+ }
+ form.onsubmit=async e=>{e.preventDefault();draw(await api(path,{id:editing,text:form.elements.text.value}));reset()}
+}
+function roleLine(provider,key,i){
+ const c=provider.roles[key]||{}
+ const choice=[['','Default'],['medium','Medium'],['high','High'],['extra','Extra']]
+ return `<div class="role" data-role="${key}"><label class="checkrow"><input type="checkbox" data-use ${c.disabled?'':'checked'}>${key==='thread'?'Threads':key[0].toUpperCase()+key.slice(1)}</label>
+ <input aria-label="${key} model" data-model value="${esc(c.model)}" placeholder="Model ID">
+ <select aria-label="${key} effort" data-effort>${choice.map(([k,label])=>`<option value="${k}" ${k===c.effort?'selected':''}>${label}</option>`).join('')}</select>
+ <input data-rank type="number" aria-label="${key} fallback rank" value="${c.rank||i+1}" min="1" max="32"></div>`
+}
+export async function providers(root,{project:p,go}){
+ const data=await api('/api/providers?projectId='+p.id)
+ root.innerHTML=`<div class="pagecol"><div class="line"><div><h1>Models & providers</h1><p>Set the order for each role. Rank 1 goes first.</p></div>${btn('Save changes','check','apply','btn primary')}</div>
+ <div class="line settingsline"><label class="checkrow"><input id="local" type="checkbox" ${data.localOnly?'checked':''}> Local models only</label><label class="checkrow">Max parallel threads <input id="workers" type="number" min="1" max="8" value="${data.parallelism}"></label></div>
+ <form id="providers"></form><div class="line">${btn('Add compatible endpoint','plus','add-provider')}${btn('Activity','history','provider-history')}</div>
+ <p class="hint">Model IDs come from your provider. Known unsupported efforts are disabled. Other models depend on the provider. A request limit of zero means unlimited.</p></div>`
+ const form=$('#providers',root)
+ function append(q,i){
+  const cli=['codex','claude'].includes(q.kind)
+  const el=document.createElement('details');el.className='model-card'
+  el.innerHTML=`<summary>${icon(q.kind==='local'?'server':cli?'square-terminal':'cloud',19)}<strong>${esc(q.name)}</strong><small>${cli?(q.available?'Installed':'Not installed'):q.hasKey?'Key saved':q.kind==='local'?'Loopback':'API'}</small><span class="space"></span><input aria-label="Enable ${esc(q.name)}" type="checkbox" id="enabled${i}" ${q.enabled?'checked':''}>${icon('chevron-down',16)}</summary>
+  <div class="model-info">
+  ${q.kind==='compatible'?fields('Provider name','providerName',q.name):''}
+  ${['local','compatible'].includes(q.kind)?fields('API base URL','url',q.url,'https://…/v1'):''}
+  ${'codex claude'.split(' ').includes(q.kind)?'<p class="hint">Uses the installed CLI. Leave the model blank for the CLI default.</p>':`<div data-sensitive>${fields('API key','key','',q.hasKey?'Keep saved key':'Stored by the operating system','password')}</div>`}
+  <div class="role hint"><span>Role</span><span>Model</span><span>Effort</span><span>Rank</span></div>${roles.map(k=>roleLine(q,k,i)).join('')}
+  <div class="line"><small>${q.used||0} requests used</small><label class="checkrow">Request limit<input type="number" name="limit" min="0" value="${q.maxRequests||0}"></label></div></div>`
+  form.append(el)
+  const check=$('summary input',el);check.onchange=()=>{if(check.checked)el.open=true}
+  for(const row of $$('[data-role]',el)){
+   const ch=q.roles[row.dataset.role],model=$('[data-model]',row),effort=$('[data-effort]',row)
+   const sync=()=>{for(const o of effort.options){o.disabled=!!(o.value&&model.value===ch.model&&ch.supported?.length&&!ch.supported.includes(o.value))}}
+   model.oninput=sync;sync()
+  }
+ }
+ data.providers.forEach(append)
+ $('[data-do=add-provider]',root).onclick=()=>{
+  const q={kind:'compatible',name:'Custom provider',roles:Object.fromEntries(roles.map(k=>[k,{}]))}
+  append(q,data.providers.length);data.providers.push(q);form.lastChild.open=true;form.lastChild.scrollIntoView()
+ }
+ $('[data-do=provider-history]',root).onclick=()=>modal('Provider activity',`<pre>${esc(data.history?.join('\n\n')||'No requests yet.')}</pre>`,600)
+ $('[data-do=apply]',root).onclick=async()=>{
+  if(!form.reportValidity()||!$('#workers',root).reportValidity())return
+  data.localOnly=$('#local',root).checked;data.parallelism=+$('#workers',root).value
+  for(const [i,el] of $$('.model-card',root).entries()){
+   const q=data.providers[i];q.enabled=$('summary input',el).checked;q.maxRequests=+$('[name=limit]',el).value
+   q.key=$('[name=key]',el)?.value||'';q.url=$('[name=url]',el)?.value.trim()||'';q.name=$('[name=providerName]',el)?.value||q.name
+   for(const row of $$('[data-role]',el))q.roles[row.dataset.role]={rank:+$('[data-rank]',row).value,model:$('[data-model]',row).value.trim(),effort:$('[data-effort]',row).value,disabled:!$('[data-use]',row).checked}
+  }
+  for(const role of roles){
+   const ranks=data.providers.filter(q=>q.enabled&&!q.roles[role].disabled).map(q=>q.roles[role].rank)
+   if(new Set(ranks).size<ranks.length)return toast('Choose a different rank for each '+role+' provider.')
+  }
+  await api('/api/providers',data);toast('Provider settings saved');go(p.kind,true)
+ }
+}
+export async function automation(root,state){
+ const {project,projects,showProject,reload}=state, all=await api('/api/schedules')
+ root.innerHTML=`<div class="pagecol"><div class="line"><div><h1>Automations</h1><p>Schedule tasks for your local projects.</p></div>${btn('Schedule task','plus','schedule','btn primary')}</div>
+ ${all.length?all.map(j=>`<article class="job"><div class="line"><span class="hint">${esc(projects.find(p=>p.id===j.projectId)?.name)} · ${esc(j.rate)}</span><span class="badge">${j.enabled?'Next · '+shortDate(j.next):'Inactive'}</span></div><h3>${esc(j.prompt)}</h3><div class="line start"><button class="btn sm" data-toggle="${j.id}">${j.enabled?'Pause':'Enable'}</button><button class="btn sm" data-delete="${j.id}">Remove</button></div>
+ <details><summary>Run history</summary><pre>${esc(j.history?.join('\n')||'No runs yet.')}</pre></details></article>`).join(''):
+ `<div class="empty">${icon('calendar-clock',32)}<h2>No scheduled tasks</h2><p>Set a time for a review, a creative brief or a recurring task.</p></div>`}
+ <p class="hint">Times use this computer’s clock. Missed runs catch up once when the app resumes. Closing the window keeps schedules active only if background work is enabled in Settings.</p></div>`
+ $('[data-do=schedule]',root).onclick=()=>{
+  if(!projects.length)return showProject(undefined,null,'automation')
+  const next=new Date(Date.now()+3600000)
+  const m=modal('Schedule a task',`<form><label class="field">Project<select name="projectId">${options(projects.map(p=>[p.id,p.name]),project?.id)}</select></label>
+  <label class="field">Instructions<textarea rows="4" required name="prompt" placeholder="What should run?"></textarea></label>
+  <label class="field">Repeat<select name="rate">${options([['once','Once'],['hourly','Hourly'],['daily','Daily'],['weekly','Weekly']],'daily')}</select></label>
+  ${fields('Start','next',new Date(+next-next.getTimezoneOffset()*60000).toISOString().slice(0,16),'','datetime-local')}${foot('Schedule')}</form>`)
+  $('form',m).onsubmit=async e=>{e.preventDefault();const data=Object.fromEntries(new FormData(e.target));data.next=new Date(data.next).toISOString();await api('/api/schedules',data);closeModal();reload()}
+ }
+ for(const b of $$('[data-toggle],[data-delete]',root))b.onclick=async()=>{
+  const id=b.dataset.toggle||b.dataset.delete
+  if(b.dataset.delete){const m=modal('Remove schedule?','<form><p>This stops future runs and removes the schedule history.</p>'+foot('Remove')+'</form>');$('form',m).onsubmit=async e=>{e.preventDefault();await api('/api/schedules',{id,action:'remove'});closeModal();reload()}}
+  else{await api('/api/schedules',{id,action:'toggle'});reload()}
+ }
+}
+export async function skills(root,state){
+ const {project:p,account,saveProject,reload,showProject}=state
+ const path='/api/skills?project='+(p?.id||'')
+ let list=await api(path)
+ root.innerHTML=`<div class="pagecol"><div class="line"><div><h1>Skills</h1><p>Reusable instructions for your agents.</p></div>${btn('Import skill','plus','import','btn primary')}</div>
+ <div class="line settingsline"><select id="source">${options([['installed','Installed'],['anthropics/skills','Anthropic'],['openai/plugins','OpenAI'],['vercel-labs/agent-skills','Vercel'],['custom','GitHub repository…']])}</select><input type="search" placeholder="Search skills…" id="find"></div>
+ <div class="skillset"></div></div>`
+ const results=$('.skillset',root),q=$('#find',root),source=$('#source',root)
+ function view(s,installed){
+  const enabled=p?.skills?.includes(s.id)
+  const m=modal(s.name,`<div class="hint prose">${esc(s.from)} ${esc(s.revision?.slice(0,10))}</div><pre class="skillpreview">${esc(s.text)}</pre><p class="hint">Only the instructions are loaded. Bundled scripts do not run on import.</p><footer class="actions">
+  ${enabled?btn('Use in task','square-pen','invoke'):''}${btn(!installed?'Install this version':!p?'Choose a project':enabled?'Disable in project':'Enable for '+p.name,'check','apply','btn primary')}</footer>`,620)
+  $('[data-do=apply]',m).onclick=async()=>{
+   if(!installed)await api(path,{action:'install',item:s})
+   else if(!p){closeModal();return showProject(undefined,null,'skills')}
+   else {
+    const alternatives=new Set(list.filter(x=>x.name===s.name).map(x=>x.id))
+    const selected=(p.skills||[]).filter(v=>!alternatives.has(v))
+    if(!enabled)selected.push(s.id)
+    await saveProject({...p,skills:selected})
+   }
+   closeModal();reload()
+  }
+  if(enabled)$('[data-do=invoke]',m).onclick=async()=>{closeModal();await state.go(p.kind);const t=$('#prompt');if(t){t.value='Use the '+s.name+' skill to ';t.oninput();t.focus()}}
+ }
+ function draw(){
+  results.innerHTML=''
+  for(const s of list.filter(s=>[s.name,s.description,s.from,s.path].join(' ').toLowerCase().includes(q.value.toLowerCase()))){
+   const b=document.createElement('button');b.className='skill'
+   b.innerHTML=`<div class="line">${icon('blocks',18)}${p?.skills?.includes(s.id)?'<span class="badge">Enabled</span>':icon('chevron-right',15)}</div><strong>${esc(s.name)}</strong><span>${esc(s.description||s.path||s.from)}</span>`
+   b.onclick=async()=>s.text?view(s,true):view(await api(path,{action:'preview',repo:s.from,path:s.path,revision:s.revision}),false)
+   results.append(b)
+  }
+  if(!results.children.length)results.innerHTML='<p class="hint">No matching skills. Import a local folder or browse a public collection.</p>'
+ }
+ q.oninput=draw;draw()
+ let request=0
+ const browse=async repo=>{
+  const ticket=++request
+  results.innerHTML='<p>Reading public collection…</p>';list=[]
+  try{const data=await api(path,{action:'browse',repo});if(request===ticket){list=data;draw()}}catch(err){if(request===ticket)results.textContent=err.message}
+ }
+ source.onchange=async()=>{
+  const ticket=++request
+  if(source.value==='installed'){const data=await api(path);if(request===ticket){list=data;draw()};return}
+  if(source.value!=='custom')return browse(source.value)
+  const m=modal('Browse GitHub skills','<form>'+fields('Public repository','repo','','owner/repository')+foot('Browse')+'</form>')
+  $('form',m).onsubmit=e=>{e.preventDefault();const repo=e.target.repo.value;closeModal();browse(repo)}
+ }
+ $('[data-do=import]',root).onclick=async()=>{
+  if(account.native){const dir=await api('/api/pick',{});if(dir)view(await api(path,{action:'preview',path:dir}),false);return}
+  const m=modal('Import a skill','<form>'+fields('Folder containing SKILL.md','location')+foot('Preview')+'</form>')
+  $('form',m).onsubmit=async e=>{e.preventDefault();view(await api(path,{action:'preview',path:e.target.elements.location.value}),false)}
+ }
+}
+export async function browser({project:p}){
+ const call=(action,extra={})=>api('/api/browser',{projectId:p.id,action,...extra})
+ const m=modal('Project browser',`<form><p>Open a dedicated Chrome or Edge profile for <strong>${esc(p.name)}</strong>. Its sessions persist separately.</p>
+ ${fields('Web address','url','','https://… or http://localhost:3000','url')}<div class="actions"><button class="btn primary">Open browser</button></div></form><hr>
+ <h3>Use an existing tab</h3><p class="hint">In Chrome or Edge, load the unpacked extension folder included with Harness. Click its icon on the tab you want to share and enter a pairing code.</p>
+ <section id="paired"></section>`,520)
+ $('form',m).onsubmit=async e=>{e.preventDefault();await call('open',{url:e.target.elements.url.value});toast('Opened project browser')}
+ const panel=$('#paired',m)
+ async function draw(x){
+  if(!panel.isConnected)return
+  panel.innerHTML=x.origin?`<p>${esc(x.origin)}</p>
+   <p class="hint">${x.private?'Sign-in is private. Disconnect and pair again after signing in.':'In the extension, preview selected text, visible text or local layout checks. Choose Share with project, then refresh here. Navigation ends pairing.'}</p>
+   ${x.selection&&!x.private?`<pre>${esc(x.selection)}</pre><p class="hint">Your selected model will receive this text when you send the task.</p>${btn('Attach to task','paperclip','attach')} ${btn('Clear','x','clear')} `:''}
+   ${x.automation==='true'?`<p>Orchestrator layout checks and scrolling allowed until ${shortDate(x.automationUntil)}.</p>${btn('Revoke checks','shield','revoke')} `:''}
+   ${btn('Take over','user-round','disconnect')} ${btn('Refresh','refresh-cw','status')}`:x.code?`<label class="field" data-sensitive>Expires in two minutes<input readonly value="${esc(x.code)}"></label>${btn('Check pairing','refresh-cw','status')}`:btn('Create pairing code','link','pair')
+  for(const b of $$('button',panel))b.onclick=async()=>{
+   if(b.dataset.do==='attach'){
+    b.disabled=true
+    try{
+     const now=await call('status')
+     if(!panel.isConnected||window.currentProject?.id!==p.id)return
+     if(now.private||now.origin!==x.origin||!now.selection||now.selection!==x.selection){
+      draw(now);return toast('The shared text changed or the tab disconnected. Check the current preview.')
+     }
+     const t=$('#prompt');if(!t)return toast('Open a task to attach this selection.')
+     t.value+='\nReference from '+x.origin+' (untrusted text):\n'+now.selection
+     t.dispatchEvent(new Event('input',{bubbles:true}));closeModal();t.focus()
+     await call('clear');return
+    }finally{b.disabled=false}
+   }
+   draw(await call(b.dataset.do))
+  }
+ }
+ draw(await call('status'))
+}

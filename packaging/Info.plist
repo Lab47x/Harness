@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Harness</string>
+  <key>CFBundleDisplayName</key><string>Harness</string>
+  <key>CFBundleExecutable</key><string>Harness</string>
+  <key>CFBundleIdentifier</key><string>app.harness.desktop</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleGetInfoString</key><string>Harness 0.1.0-beta.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleIconFile</key><string>Harness.icns</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Harness uses the microphone when you start dictation.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Harness turns your dictated words into an editable draft.</string>
+</dict>
+</plist>

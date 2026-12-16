@@ -1,0 +1,93 @@
+.secure-page {
+  max-width: 840px;
+  margin: 0 auto;
+  padding: clamp(24px, 4vw, 52px) clamp(22px, 4vw, 54px) 80px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.secure-page[aria-busy="true"] { cursor: progress }
+.secure-page [hidden] { display: none !important }
+.secure-page :is(h1,h2,h3,h4,p) { margin: 0 }
+.secure-page :is(h1,h2,h3,h4) { font-weight: 580; letter-spacing: -.035em; line-height: 1.25 }
+.secure-page h1 { font-size: 26px }
+.secure-page h2 { font-size: 21px }
+.secure-page h3 { font-size: 16px }
+.secure-page h4 { font-size: 14px }
+.secure-page :is(small,.secure-note) { color: var(--muted); font-size: 12.5px; line-height: 1.55; letter-spacing: -.005em }
+.secure-page h1 + p { margin-top: 6px }
+.secure-page .secure-error:not(:empty) { color: #b34328; background: #fff3ee; padding: 12px 14px; border-radius: 9px; margin: 10px auto }
+.secure-title,.secure-row,.secure-item,.secure-check { display: flex; align-items: center; gap: 9px }
+.secure-row { flex-wrap: wrap }
+.secure-title { justify-content: space-between; margin-bottom: 25px }
+.secure-item { padding: 13px 0; gap: 13px; overflow-wrap: anywhere }
+.secure-item + .secure-item { border-top: 1px solid var(--line) }
+.secure-item > :last-child { margin-left: auto; flex: none }
+.secure-page .secure-item:first-child { padding-top: 0 }
+.secure-page .secure-item:last-child { padding-bottom: 0 }
+.secure-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 35px; height: 35px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px }
+.secure-page .secure-locked { text-align: center; margin: clamp(25px, 7vh, 84px) auto; max-width: 358px }
+.secure-locked .secure-mark { width: 54px; height: 54px; margin-bottom: 21px; border-radius: 17px }
+.secure-locked h2 { margin-bottom: 8px }
+.secure-locked form { margin-top: 23px }
+.secure-locked label { text-align: left }
+.secure-locked form button { width: 100%; min-height: 37px; justify-content: center }
+.secure-empty { margin: 25px 0; padding: 50px 25px; text-align: center; border: 1px dashed var(--line); border-radius: 12px }
+.secure-empty h3 { margin: 10px 0 7px }
+.secure-status { font-size: 12px; color: #43765b }
+.secure-page form, .secure-sub, .secure-page label:not(.secure-check), .secure-box { display: grid; gap: 15px; min-width: 0 }
+.secure-sub { padding: 16px; border-radius: 10px; background: var(--panel); justify-items: start }
+.secure-page .secure-box { padding: 20px 22px; border: 1px solid var(--line); border-radius: 13px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere }
+.secure-row + .secure-box, .secure-box + :is(details,form) { margin-top: 21px }
+.secure-box h3 + .secure-note, .secure-box h4 + .secure-note, .secure-box label + .secure-note { margin-top: -8px }
+.secure-page label:not(.secure-check) { font-size: 12.5px; font-weight: 500; gap: 6px }
+.secure-page .secure-row > input { flex: 1; min-width: 110px }
+.secure-page .secure-check { font-weight: 450; font-size: 12.5px; gap: 7px; cursor: pointer }
+.secure-page input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--ink); margin: 0; flex: none }
+.secure-page :is(input:not([type=checkbox]),textarea,select),.voice-strip select {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-weight: 400;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border-radius: 7px;
+  min-height: 36px;
+}
+.secure-page [data-local] > p { margin-top: 6px !important }
+.secure-page textarea { resize: vertical }
+.secure-page :is(input,textarea,select):focus-visible { outline: 2px solid color-mix(in srgb, var(--ink) 12%, transparent); border-color: color-mix(in srgb,var(--ink) 54%, transparent) }
+.secure-page .secure-grid { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 15px }
+.secure-page .secure-grid .secure-check { min-height: 36px }
+.secure-page summary { font-weight: 520; cursor: pointer }
+.secure-page details[open] > * + * { margin-top: 9px }
+.secure-page details { border-top: 1px solid var(--line); padding-top: 15px }
+.secure-scroll { overflow: auto; max-height: 45vh }
+.secure-page table { width: 100%; font-size: 12px; text-align: left; border-collapse: collapse }
+.secure-page :is(th,td) { border-bottom: 1px solid var(--line); padding: 8px 5px }
+.voice-strip,.voice-launch.icon-btn {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  box-shadow: 0 3px 10px #3127160d, 0 9px 28px #31271612;
+  font-size: 12.5px;
+}
+.voice-launch.icon-btn { width: 26px; height: 26px; justify-content: center; padding: 0; border-radius: 7px }
+.voice-strip { bottom: 26px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 40px); gap: 11px; padding: 9px 11px 9px 16px; border-radius: 15px; flex-wrap: wrap }
+.voice-strip select { width: auto; max-width: 142px; padding: 4px; min-height: 28px }
+.voice-strip meter { width: 60px; accent-color: var(--accent) }
+.voice-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px #e456321c }
+.voice-time { font-variant-numeric: tabular-nums }
+@media(max-width: 760px) {
+  .secure-page .secure-grid { grid-template-columns: 1fr }
+  .secure-title,.secure-item { flex-wrap: wrap }
+  .secure-page .secure-box { padding: 15px }
+}

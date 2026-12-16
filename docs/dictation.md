@@ -1,0 +1,86 @@
+# Dictation throughout the harness
+
+## Current desktop build
+
+Use dictation in ordinary text fields in Coding, Creative, Reviews, Skills, memory and scheduling. Transcription starts on demand. Keyboard input remains available if a microphone or speech engine is missing.
+
+### Set up on-device speech
+
+1. Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp#quick-start) with its `whisper-cli` command. Restart Harness after changing your executable search path.
+2. Open **Settings → Dictation**, select **On device** and expand **Set up local speech**. Choose **Download Base** to fetch the [multilingual Base model](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.bin) from Hugging Face. The download is about 148 MB. Harness checks its SHA-256 digest against the pinned revision before installing it in your app data directory. This optional network request installs only the model.
+3. For offline setup, use **Choose file** or enter the absolute path to an existing multilingual GGML `.bin` file instead. An English-only model requires English. **Check installation** checks for the command and the saved model file. **Save dictation settings** applies a manually chosen path and your other preferences.
+4. Start dictation once and grant microphone permission to the desktop app or browser when prompted. If no input appears, check the OS microphone permissions, selected input device and whether the webview supports microphone capture.
+
+| System | Install the local command |
+| --- | --- |
+| macOS | With [Homebrew](https://formulae.brew.sh/formula/whisper.cpp), run `brew install whisper.cpp`. |
+| Windows | Extract a compatible [Windows release](https://github.com/ggml-org/whisper.cpp/releases) and keep the DLLs beside `whisper-cli.exe`. Add that directory to your user Path. |
+| Linux | Install Git, CMake and a C++ compiler. Build from source with the commands below and add the absolute `build/bin` directory to the PATH used to launch Harness. |
+
+```sh
+git clone https://github.com/ggml-org/whisper.cpp.git
+cd whisper.cpp
+cmake -B build
+cmake --build build -j --config Release
+```
+
+### Record, review and undo
+
+- Place the cursor in a text field or select text to replace. Hold **Ctrl+Shift+Space** while speaking. Release to transcribe. **Alt+Shift+D** toggles hands-free recording. On a Mac the Alt key is Option. The microphone button starts or stops a recording. These shortcuts work while the app has focus.
+- The indicator shows the processing destination, language, elapsed time and input level. Select **Done** to finish, or **Cancel** or **Escape** to discard the recording. Each recording is limited to five minutes. Recognition runs after recording ends.
+- Check the insertion before sending. **Undo** restores the previous text. **Use original** restores the transcript when editing changed it. If the field, selection or project changed before recognition finished, reopen **Dictation** in the original project to review the unsent draft. Drafts live in memory and disappear when the UI reloads or closes.
+- Change either shortcut by focusing it in **Dictation** and pressing a different combination, then save. Some OS and browser shortcuts take priority. Choose another combination if a shortcut never reaches Harness.
+
+### Choose language and vocabulary
+
+Use automatic detection or select one language per recording. The quick list accepts comma-separated codes such as `en-GB, ar, es`. Right-to-left text uses automatic direction where the field allows it. Mixed-language accuracy depends on the model. Speech engines receive the base language code. Light cleanup provides a small set of regional spelling substitutions.
+
+**Verbatim** skips automatic filler removal and final punctuation. Explicit dictionaries and snippets still apply. Enable **Keep punctuation names literal** to preserve spoken punctuation words. **Light** removes some English fillers and adds basic punctuation. Always check identifiers, paths, numbers, negations and quoted instructions.
+
+Enter one preferred spelling or substitution per line, such as `type script => TypeScript`. Add snippets such as `my sign off => Thanks,\nAlex`. Project entries take precedence over personal ones with the same spoken phrase. Substitutions happen locally after transcription. Dictionaries and snippets are ordinary local settings. Keep sensitive values out of them.
+
+### Cloud choice and limits
+
+Cloud speech is optional. Enable an OpenAI connection with a saved key in the active project's provider settings. In **Dictation**, select the connection, approve sending audio and save. Each recording uses one provider request. Local-only projects block this option. An unavailable provider, exhausted request limit or connection failure stops transcription. Harness never chooses a different speech provider automatically.
+
+Local recognition pipes the audio to a short-lived `whisper-cli` process. Cloud recognition sends audio to the selected OpenAI transcription service. Harness keeps no audio history. Cancelling cannot retract data already transmitted. Dictation does not automatically submit a task, grant permission or post a comment.
+
+The app blocks dictation on private screens and in recognised secret, sign-in and payment fields. It cancels recording on focus loss, app hiding, microphone loss or a prolonged UI timer pause. Native screen-lock notification coverage is incomplete. Avoid speaking sensitive information even in ordinary text fields.
+
+The current editor uses deterministic cleanup and substitutions. It has no generative rewrite mode, automatic spoken timestamp parsing or automatic recovery of a review revision from speech. Check the current playhead or review target before sending. Run `go test -run TestVoice ./...` for synthetic audio, local-only checks, provider budgets and download integrity. Microphone quality, OS shortcut conflicts and real-model accuracy need separate device tests.
+
+## Original design goals
+
+The following requirements describe the broader design and future verification targets.
+
+Every user can dictate into ordinary text fields in Coding, Creative, Reviews, Skills, memory and scheduling. The same shortcuts work in each workspace. The user can always review or undo an insertion before submitting it.
+
+### Interaction
+
+1. Place the cursor in a field, or select text to replace. Hold a configurable key combination to talk or tap a second shortcut to start hands-free mode. A microphone button provides the same controls.
+2. Show a small recording indicator, input level, language, elapsed time and Cancel. Report permission failures and shortcut conflicts directly. Never start listening in the background.
+3. Release the key or toggle off to finish. Escape cancels. Preserve the user's current text during recognition. Insert at the original selection as one undoable edit. If the destination changed, retain an editable draft for the original field and project.
+4. The user chooses when to send, run or publish. Dictation itself cannot approve a permission, submit a command, sign in or post a comment.
+
+### Speech and editing
+
+| Setting | Behaviour |
+| --- | --- |
+| Languages | Offer a preferred list, automatic recognition where supported, manual selection, explicit regional spelling and right-to-left text. Display the capabilities of the selected speech engine, including limitations on switching languages in one recording. |
+| Cleanup | Give users verbatim speech, light punctuation and filler removal, or optional rewriting. Preserve meaning, negation, quoted text, numeric values and explicit corrections. Keep the raw transcript available for undo during editing. |
+| Vocabulary | Allow personal and project dictionaries, pronunciation hints, explicit substitutions and reusable spoken snippets. Keep project words isolated. A correction in one project should not change another user's text. |
+| Coding | Preserve identifiers, punctuation, branch names and paths. Prefer exact matches from approved project vocabulary. Allow literal dictation when punctuation names should remain words. |
+| Creative | Recognise instructions such as “Around one minute twenty, change the music.” Keep 01:20 attached to the correct preview version. Offer a button to attach the playhead position. |
+| Reviews | Keep the selected file and lines attached to the comment draft, even if another revision arrives. Warn before sending an outdated comment. |
+
+### Privacy and performance
+
+The proposed default uses an on-demand multilingual speech model. Install language resources only when requested, release idle speech workers and offer an explicit choice of remote providers. Never reroute private audio to a cloud provider without authorisation. Preserve strict provider ordering. Show where processing will occur before starting.
+
+Do not record in password, secret, payment, import or sign-in fields. Use only the focused field and permitted project vocabulary for context. Avoid full-screen capture and clipboard monitoring. Cancel on device lock or entry into a sensitive screen. Discard audio by default after processing or cancellation. Keep dictation independent of ordinary keyboard input so a missing model cannot block typing.
+
+### Reference and verification
+
+Wispr Flow documents [custom shortcuts](https://docs.wisprflow.ai/articles/2612050838-supported-unsupported-keyboard-hotkey-shortcuts), [language selection](https://docs.wisprflow.ai/articles/3191899797), [cleanup](https://docs.wisprflow.ai/articles/4283510616-Auto-Cleanup%3A-control-how-much-Flow-edits-your-dictation), [custom dictionaries](https://docs.wisprflow.ai/articles/4052411709-teach-flow-your-words-with-the-dictionary) and [snippets](https://docs.wisprflow.ai/articles/5784437944-create-and-use-snippets). Its supported language count differs from the number it can detect automatically. Measure recognition for the engines actually shipped.
+
+Test hold, toggle and cancel on each desktop OS. Cover accented names, Arabic with English code identifiers, punctuation, an explicit self-correction, silence, microphone loss, focus changes, a locked vault and a provider outage. Measure time to first text, time to final insertion and memory after the speech worker unloads.
