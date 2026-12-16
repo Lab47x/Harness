@@ -244,6 +244,15 @@ func encodeImageRequest(p imageProvider, prompt string, inputs []imageReference)
 	return "edits", m.FormDataContentType(), &body, nil
 }
 
+func imageTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		DisableKeepAlives:   true,
+		DialContext:         (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 15 * time.Second,
+	}
+}
+
 // The bool is true only for conclusive pre-dispatch failures and explicit
 // refusals. Never follow server redirects, fetch returned URLs or reissue a
 // request after an uncertain response, invalid image or local disk error.
@@ -264,8 +273,7 @@ func sendImage(ctx context.Context, p imageProvider, prompt string, inputs []ima
 		req.Header.Set("Authorization", "Bearer "+p.Key)
 	}
 	req.Header.Set("Content-Type", kind)
-	transport := &http.Transport{DisableKeepAlives: true, DialContext: (&net.Dialer{Timeout: 15 * time.Second}).DialContext, TLSHandshakeTimeout: 15 * time.Second}
-	client := http.Client{Transport: transport, Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: imageTransport(), Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

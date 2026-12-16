@@ -32,6 +32,19 @@ func imageFixture(t *testing.T) (*App, []byte, string) {
 	return a, buf.Bytes(), `{"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString(buf.Bytes()) + `"}]}`
 }
 
+func TestImageTransportProxy(t *testing.T) {
+	transport := imageTransport()
+	if transport.Proxy == nil {
+		t.Fatal("image requests ignore the environment proxy")
+	}
+	for _, address := range []string{"http://127.0.0.1:8000", "https://[::1]:8000"} {
+		req := httptest.NewRequest(http.MethodPost, address, nil)
+		if proxy, err := transport.Proxy(req); err != nil || proxy != nil {
+			t.Errorf("expected a direct connection to %s", address)
+		}
+	}
+}
+
 func TestImageBaseURLs(t *testing.T) {
 	for _, invalid := range []string{"https://localhost.example/v1", "http://192.168.1.2", "file:///tmp", "http://127.0.0.1:65536", "http://127.0.0.1/v1/../other", "http://user@localhost", "http://localhost/?x=y", "http://localhost/#hello"} {
 		if _, err := (imageProvider{Kind: "local", URL: invalid}).baseURL(); err == nil {
