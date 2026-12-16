@@ -12,9 +12,9 @@ Harness is a desktop workspace for delegating coding tasks, reviewing changes an
 | --- | --- |
 | macOS 14 or later on Apple silicon | Extract the Mac zip. Open `Harness.app`. The development build has an ad hoc signature and has not been notarised by Apple. |
 | Windows 11 x64 | Extract the Windows zip. Open `Harness.exe` with Microsoft Edge WebView2 installed. This build is unsigned. The included `Verify.ps1` runs an optional startup check in a temporary workspace. |
-| Linux | Build the source on a desktop with GTK 3 and WebKitGTK 4.1. On Ubuntu 24.04 install `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`, `pkg-config` and a C compiler. A Secret Service key store is needed for credentials. |
+| Linux x64 | Extract the Linux archive and run `./Harness` on a desktop with GTK 3 and WebKitGTK 4.1. A Secret Service key store is needed for credentials. |
 
-Keep the included `extension` folder in a stable location if you plan to pair browser tabs. You can use the rest of the app without loading the extension.
+Keep the included `extension` folder in a stable location if you plan to pair browser tabs. When upgrading from beta.1, update the unpacked extension to the included version 0.4.0, reload it in Chrome or Edge and [pair your tab again](docs/accounts.md#pair-one-existing-tab). You can use the rest of the app without loading the extension.
 
 ## First task
 
@@ -30,7 +30,8 @@ Keep the included `extension` folder in a stable location if you plan to pair br
 | --- | --- |
 | [Models and coding](docs/models.md) | Codex, Claude Code, APIs, local models, effort, ranked fallback, request limits, worker isolation and follow-ups |
 | [Reviews](docs/reviews.md) | Local Git, GitHub, GitLab.com and self-managed GitLab, classification, code and security checks, suggested fixes, host grants, enforcement and merge |
-| [Creative](docs/media.md) | Source folders, public links, image generation, FFmpeg, playhead edits, versions, thumbnails, export and publishing handoff |
+| [Creative](docs/media.md) | Channel research, reusable workflows, source analysis, image generation, FFmpeg, playhead edits, versions, thumbnails and export |
+| [Optional social publishing](docs/social.md) | LinkedIn text posts, Instagram Reels, developer credentials and per-post approval |
 | [Browser and logins](docs/accounts.md) | Dedicated browser profiles, pairing a tab, selected text, time-limited local checks, external managers, vault setup, CSV import and revocation |
 | [Dictation](docs/dictation.md) | Local multilingual Whisper setup, optional cloud transcription, shortcuts, vocabulary, snippets, cleanup and undo |
 | [Projects and schedules](docs/projects.md) | Project memory, installed and public skills, scheduled runs and local background execution |
@@ -43,11 +44,13 @@ Keep the included `extension` folder in a stable location if you plan to pair br
 - Password imports use plaintext CSV exports. Keep exports out of project folders. Remove them after verifying the import. Never paste credentials into a task, a memory note or a skill.
 - Project records, transcripts, review data, media and local browser profiles are separate from the encrypted credential vault. They can contain sensitive information. Protect the device and backups. Model requests may include repository text, conversation history, research and approved skills. Automatic filtering cannot recognise every secret.
 - **Local models only** restricts model routing. Enabling Git host operations, browsing the public skills catalogue, importing an online resource and downloading a speech model are separate network choices.
-- YouTube Studio uploads require a separate, time-limited grant for an exact channel on the paired browser tab. The beta supports Unlisted only. Anyone with the link can watch. The browser adapter was tested with simulated Studio pages. Check the result on the channel. Other destinations and public uploads remain manual.
+- YouTube Studio uploads require a separate, time-limited grant for an exact channel on the paired browser tab. The beta supports Unlisted only. Anyone with the link can watch. The browser adapter was tested with simulated Studio pages. Check the result on the channel. LinkedIn and Instagram drafts stay local unless you choose a browser handoff or explicitly approve a post through an optional connector.
 
 ## Build and test from source
 
 Use Go 1.26 or later, Git and the native build tools for the target OS. macOS needs Xcode command-line tools including Swift. Windows builds use Git Bash and PowerShell. The desktop shell uses Wails v2 and the system webview. The checked-in frontend assets can be used without Node. Node 22 or later is needed to regenerate icons and run the web interface tests.
+
+For a source build on Ubuntu 24.04, install `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`, `pkg-config` and a C compiler.
 
 ```sh
 go test ./...
