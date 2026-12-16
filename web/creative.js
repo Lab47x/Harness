@@ -20,6 +20,24 @@ export async function creative(root,{project,account,showProject},composer,selec
  const versions=()=>state.items.filter(x=>x.status==='complete')
  const active=()=>state.items.find(x=>x.status==='running'||x.youtubeStatus==='uploading')
  const currentItem=()=>versions().find(x=>x.id===current)
+ let selectionVersion=''
+ function revision(){
+  const x=currentItem()
+  return x?.workflowId&&(kind==='auto'||kind===x.kind)?x:null
+ }
+ function selectRevisionSources(){
+  const x=revision(),id=x?.id||''
+  if(id===selectionVersion)return false
+  selectionVersion=id
+  chosen.clear()
+  for(const source of x?.workflowSources||[])chosen.add(source)
+  return true
+ }
+ function activate(x){
+  current=x.id;playhead=x.playhead||0
+  if(x.workflowId)kind='auto'
+  else if(x.kind==='image')kind='image'
+ }
  const byId=id=>state.items.find(x=>x.id===id)
  const ordinal=id=>versions().length-versions().findIndex(x=>x.id===id)
  if(selected!=='new'){
@@ -47,6 +65,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   if(active())throw Error('Wait for the current version or stop it first.')
   if(kind==='image'&&!state.hasImageKey){imageSettings();throw Error('Connect your image model to continue.')}
   const sourceIds=[...chosen].filter(id=>state.sources.some(s=>s.id===id))
+  if(revision()?.workflowSources?.length&&!sourceIds.length)throw Error('Choose sources for this revision or start a new task.')
   const player=el('.cr-preview video')
   if(player){player.pause();playhead=player.currentTime||0}
   const request={prompt,kind,sourceIds,parentId:current,fresh:!current,playhead}
@@ -64,7 +83,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   consume()
   if(!root.isConnected)return
   state=next
-  if(state.items[0]?.status==='complete')current=state.items[0].id
+  if(state.items[0]?.status==='complete')activate(state.items[0])
   redraw();schedule()
  })
  $('.cr-input',root).append(input)
@@ -72,6 +91,7 @@ export async function creative(root,{project,account,showProject},composer,selec
  function setMode(next){
   if(next!=='video')setAttachment(null)
   kind=next;input.dataset.directImage=String(kind==='image')
+  if(selectRevisionSources())sources()
   prompt.placeholder=kind==='image'?'Describe the image or what to change…':kind==='text'?'Describe the brief or ask about your sources…':current?'Describe an edit or ask for a new version…':'Describe what you want to make…'
   el('.cr-modes').innerHTML=types.map(([k,v])=>`<button data-mode="${k}" aria-pressed="${kind===k}">${icon(glyph[k],14)}${v}</button>`).join('')+`<span class="cr-time"></span>`
   const existing=el('.cr-note')
@@ -82,6 +102,11 @@ export async function creative(root,{project,account,showProject},composer,selec
    msg=`OpenAI Images · ${count?count+' image'+(count===1?'':'s')+' and prompt':'Prompt only'} · API charges apply`
   }else if(!state.ffmpeg&&kind==='video')msg='Install FFmpeg and ffprobe for local video previews.'
   if(msg)el('.cr-modes').insertAdjacentHTML('afterend',`<p class="cr-note">${esc(msg)} ${kind==='video'?btn('Setup guide','','cr-ffmpeg','link'):''}</p>`)
+  else if(revision()){
+   const x=revision()
+   const outputs=['metadata',x.plan?.coverText?'cover':'',Object.keys(x.plan?.drafts||{}).length?'drafts':''].filter(Boolean)
+   el('.cr-modes').insertAdjacentHTML('afterend',`<p class="cr-note">Revising ${esc(x.workflowName)} · Refresh ${outputs.join(', ')}${x.research?' using saved research':''}</p>`)
+  }
   showTime()
  }
  function showTime(){
@@ -122,13 +147,16 @@ export async function creative(root,{project,account,showProject},composer,selec
   setAttachment(null)
   current=id;playhead=currentItem()?.playhead||0
   setMode(currentItem()?.kind==='image'?'image':'auto')
-  preview();conversation()
+  sources();preview();conversation()
  }
  function sources(){
+  selectRevisionSources()
   const list=state.sources
+  // Never silently drop a missing pinned source and submit a partial edit.
+  if(selectionVersion&&[...chosen].some(id=>!list.some(s=>s.id===id)))chosen.clear()
   for(const id of chosen)if(!list.some(s=>s.id===id))chosen.delete(id)
   analysis.sync(list)
-  el('[data-count]').textContent=chosen.size?chosen.size+' selected':list.length||''
+  el('[data-count]').textContent=chosen.size?chosen.size+' selected':revision()?.workflowSources?.length?'Choose sources':list.length||''
   el('.cr-sources').innerHTML=list.length?list.map((s,i)=>{
    const link=s.kind==='link',picked=chosen.has(s.id)
    const label=link?(s.excerpt?'Imported':'Reference'):s.duration?timecode(s.duration):s.kind
@@ -326,6 +354,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   if(d.retry||d.suggest){
    setAttachment(null)
    const item=byId(d.retry)
+   if(item?.parentId&&byId(item.parentId)?.workflowId)switchVersion(item.parentId)
    setMode(item?.kind||d.suggest||'auto')
    prompt.value=item?.prompt||({video:'Edit the supplied footage into a short video about ',image:'Create an image of ',text:'Write a creative brief using my references for '})[kind]
    prompt.oninput();prompt.focus();return
@@ -338,7 +367,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   switch(d.do){
    case 'cr-workflows':
     workflows({projectId,state,prompt:prompt.value||currentItem()?.prompt||'',kind:kind==='auto'?currentItem()?.kind:kind,chosen:[...chosen],post,root,
-     update:(data,started)=>{state=data;if(started){setAttachment(null);if(data.items[0]?.status==='complete')current=data.items[0].id}redraw();schedule()}})
+     update:(data,started)=>{state=data;if(started){setAttachment(null);if(data.items[0]?.status==='complete')activate(data.items[0])}redraw();schedule()}})
     break
    case 'cr-youtube':openStudioUpload();break
    case 'cr-unattach':setAttachment(null);prompt.focus();break
