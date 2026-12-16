@@ -2,6 +2,7 @@
 
 ## What was exercised
 
+- Desktop CI built and extracted the packages on macOS 15, Windows Server 2025 and Ubuntu 24.04. Each native startup test reached the composer in a temporary workspace. Windows used WebView2 and Linux used WebKitGTK on a virtual display. See the [startup and idle measurements](performance.md) for empty and populated Mac workspaces.
 - The packaged app was launched on an Apple silicon Mac with temporary storage. Two sample runs reached a visible composer after 1.175 and 1.149 seconds, measured from desktop host initialisation. This excludes operating system launch overhead. It is a spot check with an empty workspace. The webview reported support for microphone capture and media playback. No speech was recorded.
 - Go tests ran with the race detector and again with the native desktop build tags. The suite exercised project scope, interrupted work, versioned notes, skill pinning, schedule catch-up, parallel Git work, conflicting edits, repair limits, provider order and quotas, review policies, browser pairing, account grants, vault tampering, speech handling, media export and handoff invalidation.
 - Local FFmpeg and ffprobe rendered and inspected synthetic footage. Package tests checked the media and thumbnail against their digests before export.
@@ -13,8 +14,8 @@
 
 | Area | What still needs a real environment |
 | --- | --- |
-| Windows 11 | The x64 executable was cross-compiled and its PE type checked. Run the packaged app on Windows to verify WebView2, microphone permissions, credential storage, scaling and background behaviour. |
-| Linux | The repository includes native Linux build and startup steps. Build and test on the supported desktop with GTK, WebKitGTK, audio devices and an unlocked key store. |
+| Windows 11 | Test on a physical Windows 11 desktop with microphone access, credential storage, display scaling and background work. |
+| Linux | Check audio devices, desktop key store integration and background work in a signed-in desktop session. |
 | Browser and vault | Load the unpacked extension on a disposable browser profile. Test two accounts at one origin, navigation, expiry, private sign-in, revocation and OS lock behaviour. Use synthetic credentials pending independent security review. |
 | Connected tools | Check real provider sign-in and billing, microphone transcription, image requests, approved container tests, and test-repository GitHub or GitLab permissions before using them for production work. No production credentials are needed for the automated suite. |
 | Performance | Measure memory and idle CPU for the host and its webview processes together, both with a populated workspace and while background schedules are enabled. The sample launches do not establish idle resource use or a cross-platform service guarantee. |

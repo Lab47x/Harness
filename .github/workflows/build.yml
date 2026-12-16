@@ -58,6 +58,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
+          node --test tools/desktop-ready-test.mjs
           go mod verify
           go vet ./...
           node tools/extension-test.mjs

@@ -59,14 +59,19 @@ func launchDesktop(d *desktop, h http.Handler) error {
 	if d.verify {
 		opts.SingleInstanceLock = nil
 		opts.OnDomReady = func(ctx context.Context) {
-			runtime.WindowExecJS(ctx, `(function checkReady(){
+			// A covered webview can suspend animation frames. Verify the layout
+			// after fonts settle, even if the compositor isn't painting frames.
+			runtime.WindowExecJS(ctx, `(async function checkReady(){
+				const visible=entry=>entry && entry.clientWidth>0 && entry.clientHeight>0 && getComputedStyle(entry).visibility==='visible'
 				const entry=document.querySelector('#prompt')
-				if(!entry || entry.clientWidth===0 || !window.runtime) return setTimeout(checkReady,25)
-				document.fonts.ready.then(()=>requestAnimationFrame(()=>window.runtime.EventsEmit('harness:ready',{
+				if(!visible(entry) || !window.runtime?.EventsEmit) return setTimeout(checkReady,25)
+				await document.fonts.ready
+				if(entry!==document.querySelector('#prompt') || !visible(entry) || !window.runtime?.EventsEmit) return setTimeout(checkReady,25)
+				window.runtime.EventsEmit('harness:ready',{
 					microphone:!!navigator.mediaDevices?.getUserMedia,
 					video:!!document.createElement('video').canPlayType('video/mp4'),
 					audio:!!(window.AudioContext||window.webkitAudioContext)
-				})))
+				})
 			})()`)
 		}
 	}
