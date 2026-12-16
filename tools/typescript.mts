@@ -17,13 +17,19 @@ const legacy = {
   extension: new Set(['bridge.js', 'page.js', 'reader.js', 'studio.js'])
 }
 
-function compile(root: string, target: keyof typeof legacy): Map<string, string> {
+function emit(root: string, target: string): string {
   const stage = join(root, target)
   const project = `src/${target}`
   execFileSync(process.execPath, [
     'node_modules/typescript/bin/tsc', '-p', project, '--noEmit', 'false', '--outDir', stage
   ], {stdio: 'inherit'})
 
+  return stage
+}
+
+function compile(root: string, target: keyof typeof legacy): Map<string, string> {
+  const stage = emit(root, target)
+  const project = `src/${target}`
   const reserved = new Set(legacy[target])
   if (target === 'web') reserved.add('icons.js') // owned by assets.mts
 
@@ -58,16 +64,22 @@ function compile(root: string, target: keyof typeof legacy): Map<string, string>
 
 const root = mkdtempSync(join(tmpdir(), 'harness-ts-'))
 try {
-  // A failure in either target must leave both checked-in builds alone.
+  // Compile all three environments before updating any shipped file.
   const outputs = new Map([...compile(root, 'web'), ...compile(root, 'extension')])
+  const runner = 'review_journey.cjs'
+  const source = readFileSync(join(emit(root, 'runner'), runner), 'utf8')
+  new Script(source, {filename: runner})
+  outputs.set(runner, '// Generated from src/runner/review_journey.cts by npm run generate.\n' + source)
   const stale: string[] = []
   for (const [path, text] of outputs) {
-    if (lstatSync(path, {throwIfNoEntry: false}) && readFileSync(path, 'utf8') === text) continue
+    const current = lstatSync(path, {throwIfNoEntry: false})
+    if (current && !current.isFile()) throw Error(`Expected a regular file at ${path}`)
+    if (current && readFileSync(path, 'utf8') === text) continue
     if (mode === '--write') writeFileSync(path, text)
     else stale.push(path)
   }
   if (stale.length) throw Error(`Run npm run generate to update ${stale.join(', ')}`)
-  console.log(`Verified ${outputs.size} TypeScript outputs for the desktop and browser extension.`)
+  console.log(`Verified ${outputs.size} TypeScript outputs for the desktop, extension and review runner.`)
 } finally {
   rmSync(root, {recursive: true, force: true})
 }
