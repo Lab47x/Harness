@@ -1,7 +1,7 @@
 import {api,esc,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate,activeStudioGrant} from './ui.js'
 
 const names={instagram:'Instagram',linkedin:'LinkedIn'}
-const steps=w=>[w.channel?'Channel research':'Project sources',w.kind==='video'?'Video':'Brief',w.cover?'Cover':'',...(w.destinations||[]).map(d=>names[d]+' draft')].filter(Boolean).join(' → ')
+const steps=w=>[w.notesOnly?'Saved notes':w.channel?(w.channelNotes?'Feed with backup':'Channel research'):'Project sources',w.kind==='video'?'Video':'Brief',w.cover?'Cover':'',...(w.destinations||[]).map(d=>names[d]+' draft')].filter(Boolean).join(' → ')
 const select=(label,name,values,value)=>`<label class="field">${label}<select name="${name}">${options(values,value)}</select></label>`
 const check=(name,label,checked=false)=>`<label class="checkrow"><input type="checkbox" name="${name}" ${checked?'checked':''}>${esc(label)}</label>`
 
@@ -39,18 +39,35 @@ export function workflows({projectId,state,prompt,kind,chosen,post,update,root})
   ${select('Output','kind',[['video','Video'],['text','Creative brief']],w.kind)}
   <label class="field">Instructions<textarea name="prompt" rows="4" required maxlength="16000" placeholder="Create a short original film using my clips…">${esc(w.prompt)}</textarea></label>
   ${ids.length?check('pin','Use only the '+ids.length+' selected sources',true):'<p class="hint">Runs use the latest sources in this project.</p>'}
-  ${fields('Research a YouTube channel · optional','channel',w.channel,'UC… or youtube.com/channel/UC…')}
-  <p class="hint">Each run reads the public feed without a login and shares recent titles and descriptions with the project’s approved models. Use only where authorised.</p>
+  ${select('Channel research','research',[['none','Project sources only'],['live','YouTube public feed'],['backup','Public feed with approved backup notes'],['notes','Use saved notes only']],w.notesOnly?'notes':w.channelNotes?'backup':w.channel?'live':'none')}
+  <div data-feed>${fields('YouTube channel','channel',w.channel,'UC… or youtube.com/channel/UC…')}
+  <p class="hint">Each run reads the public feed without a login and shares recent titles and descriptions with the project’s approved models. Use only where authorised.</p></div>
+  <div data-notes><label class="field">Approved channel notes<textarea name="channelNotes" rows="4" maxlength="6000" placeholder="Recent titles, links, dates and observations">${esc(w.channelNotes||'')}</textarea></label>
+  <p class="hint">These notes are stored with the workflow. They may reach your approved models and influence scheduled uploads. Use public material only. In backup mode they are used only when the feed is unavailable.</p></div>
   ${check('cover','Design a thumbnail with a headline',w.cover)}
   ${Object.entries(names).map(([k,n])=>check(k,'Prepare a local '+n+' draft',w.destinations?.includes(k))).join('')}
   ${foot('Save workflow')}</form>`,540)
   const f=$('form',m),c=f.elements
   c.kind.onchange=()=>c.cover.closest('label').hidden=c.kind.value!=='video'
   c.kind.onchange()
+  c.research.onchange=()=>{
+   const feed=['live','backup'].includes(c.research.value),notes=['notes','backup'].includes(c.research.value)
+   $('[data-feed]',f).hidden=!feed
+   $('[data-notes]',f).hidden=!notes
+   c.channel.required=feed
+   c.channelNotes.required=notes
+  }
+  c.research.onchange()
   f.onsubmit=async e=>{
    e.preventDefault()
    const workflow={name:c.namedItem('name').value,kind:c.kind.value,prompt:c.prompt.value,channel:c.channel.value.trim().replace(/^(?:https:\/\/)?(?:www\.)?youtube\.com\/channel\//,'').replace(/\/$/,''),
     cover:c.kind.value==='video'&&c.cover.checked,sourceIds:c.pin?.checked?ids:[],destinations:Object.keys(names).filter(d=>c[d].checked)}
+   if(!c.channel.required)workflow.channel=''
+   if(c.channelNotes.required){
+    workflow.notesOnly=c.research.value==='notes'
+    workflow.channelNotes=c.channelNotes.value.trim()
+    if(!workflow.channelNotes)throw Error('Enter approved channel notes.')
+   }
    await submit(f,async()=>{
     state=await post({action:'save-workflow',workflow})
     if(living(f)){update(state);library()}
@@ -68,6 +85,7 @@ export function workflows({projectId,state,prompt,kind,chosen,post,update,root})
   const m=modal(schedule?'Schedule workflow':'Run workflow',`<form>
    <h3>${esc(w.name)}</h3><p class="hint">${esc(steps(w))}</p><p class="prose">${esc(w.prompt)}</p>
    <p class="hint">${w.channel?'Research '+esc(w.channel)+' · ':''}${w.sourceIds?.length?w.sourceIds.length+' pinned sources':'Current project sources'}</p>
+   ${w.channelNotes?`<details><summary>${w.notesOnly?'Use saved notes':'Use these notes if the feed fails'} · ${esc(w.notesDate)}</summary><p class="prose">${esc(w.channelNotes)}</p></details>`:''}
    ${schedule?select('Repeat','rate',[['once','Once'],['hourly','Hourly'],['daily','Daily'],['weekly','Weekly']],'once')+fields('Start','next',new Date(+next-next.getTimezoneOffset()*60000).toISOString().slice(0,16),'','datetime-local'):''}
    <div data-studio></div>${foot(schedule?'Schedule':'Run workflow')}</form>`,510)
   const f=$('form',m), c=f.elements
@@ -106,7 +124,7 @@ export function workflows({projectId,state,prompt,kind,chosen,post,update,root})
 
 export function workflowResults(x){
  const drafts=Object.keys(x.plan?.drafts||{}).filter(d=>Object.hasOwn(names,d))
- return `${x.research?`<details><summary>Research brief · ${x.evidence?.length||0} recent uploads</summary><p>${esc(x.research)}</p>
+ return `${x.research?`<details><summary>Research brief · ${x.evidence?.length?x.evidence.length+' recent uploads':'Saved material'}</summary><p>${esc(x.research)}</p>
  ${(x.evidence||[]).map((v,i)=>`<p>${i+1}. ${esc(v.title)} · ${esc(v.published)}<br><small>${esc(v.url)}</small></p>`).join('')}</details>`:''}
  ${drafts.length?`<div class="cr-version-tools">${drafts.map(d=>`<button data-draft="${d}">${names[d]} draft</button>`).join('')}</div>`:''}`
 }

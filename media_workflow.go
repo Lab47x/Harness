@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A template stores user-authored instructions and the scope of research.
@@ -17,6 +18,9 @@ type creativeWorkflow struct {
 	SourceIDs    []string `json:"sourceIds,omitempty"`
 	Cover        bool     `json:"cover,omitempty"`
 	Destinations []string `json:"destinations,omitempty"`
+	ChannelNotes string   `json:"channelNotes,omitempty"`
+	NotesOnly    bool     `json:"notesOnly,omitempty"`
+	NotesDate    string   `json:"notesDate,omitempty"`
 }
 
 func (a *App) workflowFor(p Project, id string) (creativeWorkflow, error) {
@@ -66,6 +70,20 @@ func (a *App) changeWorkflow(p Project, q mediaAction) error {
 	w.Name = strings.TrimSpace(w.Name)
 	w.Prompt = strings.TrimSpace(w.Prompt)
 	w.Channel = strings.TrimSpace(w.Channel)
+	w.ChannelNotes = strings.TrimSpace(w.ChannelNotes)
+	w.NotesDate = ""
+	if w.NotesOnly && (w.ChannelNotes == "" || w.Channel != "") {
+		return errors.New("enter channel notes without a feed for notes-only research")
+	}
+	if w.ChannelNotes != "" {
+		if !w.NotesOnly && w.Channel == "" {
+			return errors.New("choose a channel for fallback research")
+		}
+		if len([]rune(w.ChannelNotes)) > 6000 || modelRedact(w.ChannelNotes) != w.ChannelNotes {
+			return errors.New("use up to 6000 characters of public research without credentials")
+		}
+		w.NotesDate = time.Now().UTC().Format(time.DateOnly)
+	}
 	if w.Name == "" || len(w.Name) > 150 || w.Prompt == "" || len(w.Prompt) > 16000 || modelRedact(w.Name+"\n"+w.Prompt) != w.Name+"\n"+w.Prompt {
 		return errors.New("supply a short workflow name and instructions without credentials")
 	}
