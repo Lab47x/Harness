@@ -192,10 +192,13 @@ export async function automation(root:HTMLElement,state:Workspace){
    grant=undefined
    submit.disabled=true
    status.textContent='Checking Studio permission…'
-   const active=await activeStudioGrant(job.projectId)
+   let active:StudioGrant|null=null
+   let hint='Pair the signed-in Studio dashboard for this project and channel, then allow Unlisted uploads in the extension.'
+   try{active=await activeStudioGrant(job.projectId)}
+   catch(error){hint=problem(error)}
    if(!form.isConnected)return
-   if(active?.channel!==target.channel){
-    status.innerHTML=`<p class="hint">Pair the signed-in Studio dashboard for this project and channel, then allow Unlisted uploads in the extension.</p>${btn('Check again','refresh-cw','check-grant','btn sm')}`
+   if(!active||active.channel!==target.channel){
+    status.innerHTML=`<p class="hint">${esc(hint)}</p>${btn('Check again','refresh-cw','check-grant','btn sm')}`
     $('button',status).onclick=check
     return
    }
