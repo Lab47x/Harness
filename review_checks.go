@@ -145,6 +145,16 @@ func (r *review) applyFindings() {
 }
 
 func (a *App) runReview(ctx context.Context, r *review) {
+	r.Impact = a.reviewImpact(r)
+	if a.changeReview(r, func(cur *review) error {
+		if cur.State != "Reviewing" {
+			return errReviewStale
+		}
+		cur.Impact = r.Impact
+		return nil
+	}) != nil {
+		return
+	}
 	contextText := a.reviewContext(r)
 	run := func(i int) {
 		if ctx.Err() != nil {
@@ -162,6 +172,7 @@ func (a *App) runReview(ctx context.Context, r *review) {
 		}
 		c := reviewCheck{Name: name, State: "Incomplete"}
 		var x reviewResponse
+		var recording *journeyReplay
 		if i < 3 {
 			reply, e := a.generate(ctx, r.Project, "reviewer", reviewPrompt(r, i, contextText))
 			if e == nil {
@@ -177,6 +188,8 @@ func (a *App) runReview(ctx context.Context, r *review) {
 					c.Risk = x.Risk
 				}
 			}
+		} else if name == journeyName {
+			c, recording = runReviewJourney(ctx, r)
 		} else if r.Number > 0 {
 			host, err := a.reviewHost(r.Project, r.Repo)
 			if err != nil {
@@ -190,6 +203,13 @@ func (a *App) runReview(ctx context.Context, r *review) {
 		_ = a.changeReview(r, func(cur *review) error {
 			if cur.State != "Reviewing" || ctx.Err() != nil {
 				return errReviewStale
+			}
+			if recording != nil {
+				if err := a.save(cur.recordingKey(), recording); err != nil {
+					c.State = "Incomplete"
+					c.Frames = 0
+					c.Evidence = "Unable to save the requested local recording."
+				}
 			}
 			cur.Checks[i] = c
 			if i < 3 && c.State == "Passed" {

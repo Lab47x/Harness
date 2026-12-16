@@ -31,13 +31,33 @@ Open **Repository settings** from the inbox or select a repository row. Settings
 
 Classification covers intent, affected components, risk and coverage needs. Code review and security review then run independently in parallel. A documentation change still gets a security assessment. An interrupted, invalid or missing result cannot satisfy a required check. A high confidence score cannot override a failure.
 
-Under **Standards, related repositories and tests**, describe path-specific conventions and the repository’s threat model. Select only related repositories whose source may be shared with the reviewer. Harness looks for caller references at their local `HEAD` and may include a list of paths when no references match. Keep these checkouts current.
+Under **Standards, related repositories and tests**, describe path-specific conventions and the repository’s threat model. Select only related repositories whose source may be shared with the reviewer. Harness samples caller references at their local `HEAD` when the review starts. Keep these checkouts current. Re-review to refresh the sampled commits.
 
 ### Choose test evidence
 
 - **Local commits** use approved shell commands. Choose a preinstalled Docker image with `/bin/sh`, `tar` and the required tools and dependencies. Harness streams a Git archive into a disposable container with no network or mounted checkout. It does not pull images. Each command runs separately with a five-minute timeout. Missing prerequisites or a working-tree snapshot leave the test unsatisfied.
 - **Hosted changes** use exact CI check or job names for the reviewed commit. GitHub uses check runs and commit statuses. GitLab requires a matching head pipeline. Pending, missing or unsuccessful results block readiness. Sync to refresh results after CI finishes.
 - **One test list serves both paths.** Each entry is a shell command locally and a CI name on the host. Review this list carefully before switching paths. Keep tokens and credentials out of commands and review settings.
+
+### Require a browser journey on a local commit
+
+Use this check to exercise committed static HTML, JavaScript and CSS with synthetic data. The check runs on demand alongside the other local review tests. Dynamic backends, external services, signed-in accounts and production browser profiles are unavailable inside the test. Hosted reviews continue to use the required CI names.
+
+1. Provide a trusted, preinstalled Linux Docker image with `/bin/sh`, `tar`, Node, the `playwright` module and its matching Chromium. Make the module resolvable from `/tmp`, for example with `NODE_PATH` in the image. The browser and its dependencies must be accessible to UID 65534. Prefer an image pinned by digest. Harness does not pull images.
+2. In **Repository settings → Standards, related repositories and tests**, enter that image under **Local Docker image**, then select **Require a browser journey for local commits**.
+3. Enter a repository-relative path such as `public/index.html`. Supply one to eight steps. Use `click` with a unique CSS selector or `expect` with exact visible text. End with an expectation.
+
+```text
+click #continue
+expect Welcome
+click button[data-action="finish"]
+expect All done
+```
+
+4. Optionally enable local screenshot recording. Save the rules and start a fresh review of a committed branch. The page and assets come from the reviewed commit, with a 4 MiB limit per served file. A failed step or unavailable runtime keeps the local review blocked. Expand **Browser journey** to inspect the last successful step.
+5. In **Overview**, choose **Replay** to inspect the initial page and a frame after each completed step. Advance manually or press **Play**. These JPEG frames stay in the local app data directory, outside model requests and host comments. They can include sensitive text even with form masking. **Delete recording** removes the images and retains the test result. Starting a fresh review of the same change replaces the recording. A replay is a sequence of checkpoints, so brief transitions between them can be missed.
+
+The included fixture runs with `node tools/review-journey-test.mjs` in disposable Chrome. To test the complete Docker path, set `HARNESS_TEST_REVIEW_IMAGE` to your approved local image name and run `go test -count=1 -run '^TestReviewBrowserContainer$' .`.
 
 ## Connect a Git host
 
@@ -72,10 +92,11 @@ The reported names are `Harness / Classification`, `Harness / Code review` and `
 ## Investigate and resolve findings
 
 1. Filter **Inbox** by project, repository, author, branch, risk, state, age or unresolved findings. Use **Findings** to search across changes or narrow the list to Security review.
-2. Open a finding’s file and line. In **Changes**, use **J** and **K** to move between files. Select lines and choose **Ask reviewer** or **Add note**. **Discussion** holds private notes and chat. **Refresh threads** loads hosted discussions. **Reply on host** publishes externally.
-3. **Send selected** or **Send all blockers** passes feedback to the project orchestrator. Local blockers are also delivered automatically. Automatic fixes are limited to the orchestrator’s own local proposal branches. For outside contributions, send feedback on the host.
-4. Re-review after a fix. A changed file or a passing test alone leaves a finding open. The reviewer must identify evidence for **Fixed** or **Obsolete** on a new revision. Recurring findings can reopen. Marking a finding **Incorrect** requires evidence and disputes it. **Helpful**, **Already covered** and resolving a discussion do not remove a blocker. **Propose rule** opens editable standards for your approval.
-5. Inspect **History** for the previous revision, policy and checks. If a repair stalls or reaches the attempt limit, the unresolved blocker remains. Inspect the task, resolve the issue and re-review.
+2. In **Overview**, choose **Walk through changes**. The guide prioritises files with open blocking findings, then other findings, matching references and patch size. Use **J** and **K** to move between files. **Viewed · next** remembers your place on this review and moves to the next unseen file. Mark a file unviewed to revisit it. This personal checklist has no effect on readiness.
+3. **Impact** shows possible callers and a second level of references across the sampled commits. Select a changed file to inspect the diff. Open a finding’s file and line, then select lines and choose **Ask reviewer** or **Add note**. **Discussion** holds private notes and chat. **Refresh threads** loads hosted discussions. **Reply on host** publishes externally.
+4. **Send selected** or **Send all blockers** passes feedback to the project orchestrator. Local blockers are also delivered automatically. Automatic fixes are limited to the orchestrator’s own local proposal branches. For outside contributions, send feedback on the host.
+5. Re-review after a fix. A changed file or a passing test alone leaves a finding open. The reviewer must identify evidence for **Fixed** or **Obsolete** on a new revision. Recurring findings can reopen. Marking a finding **Incorrect** requires evidence and disputes it. **Helpful**, **Already covered** and resolving a discussion do not remove a blocker. **Propose rule** opens editable standards for your approval.
+6. Inspect **History** for the previous revision, policy and checks. If a repair stalls or reaches the attempt limit, the unresolved blocker remains. Inspect the task, resolve the issue and re-review.
 
 ## Decide whether to merge
 
@@ -85,7 +106,7 @@ Confirm the target and exact revision in **Merge**. Harness rechecks the revisio
 
 Harness uses the project’s configured reviewer. Greptile’s [review interface](https://www.greptile.com/docs/code-review/review-interface) and [review summaries](https://www.greptile.com/docs/code-review/first-pr-review) informed the workflow. Scores and findings depend on your model. Harness does not reproduce Greptile’s scoring or [automatic approvals](https://www.greptile.com/docs/code-review/auto-approve-prs).
 
-- Review inputs are bounded. Patch and host response limits are 2 MiB. Binary patches, sensitive paths and unsupported filenames can require manual review. Hosted reviews read patch data and selected source files without checking out contributor code. [Cross-repository context](https://www.greptile.com/docs/code-review/cross-repo-context) in Harness uses a limited sample of text matches and paths.
+- Review inputs are bounded. Patch and host response limits are 2 MiB. Binary patches, sensitive paths and unsupported filenames can require manual review. Hosted reviews read patch data and selected source files without checking out contributor code. The [cross-repository context](https://www.greptile.com/docs/code-review/cross-repo-context) map follows names in the patch and nearby declarations across up to nine committed trees, with at most 36 reference lines. The main tree uses the reviewed commit if available locally, or the base commit for working-tree reviews. Related commits stay pinned for that review’s discussion. Text matches can be unrelated, and dynamic calls can be absent.
 - The [security review](https://www.greptile.com/docs/security-review/overview) in Harness is a model assessment. Configure scanners as required tests where needed. Security finding details stay out of generated host comments. Pattern-based redaction can miss secrets. Treat local review records, provider inputs, chat and exports as sensitive.
-- Harness stores [feedback](https://www.greptile.com/docs/code-review/training-the-learning-system) and user-approved standards without training a model. Local commands and CI results supply runtime evidence. There is no [TREX-style](https://www.greptile.com/docs/trex/overview) automated browser journey or video recording.
+- Harness stores [feedback](https://www.greptile.com/docs/code-review/training-the-learning-system) and user-approved standards without training a model. Local commands, configured static-page journeys and CI results supply runtime evidence. The journey uses explicit steps and optional local still frames. Full application provisioning, generated test plans and continuous [TREX-style](https://www.greptile.com/docs/trex/overview) video capture are outside this check.
 - **Analytics** covers the filtered local inbox. It shows review and merge times, severity, fixes, reopenings and feedback. Coverage counts changes with results for all three assessments, including changes requested. **Export filtered data** downloads JSON. These figures describe imported and local reviews, with a narrower scope than [organisation-wide analytics](https://www.greptile.com/docs/account/analytics).

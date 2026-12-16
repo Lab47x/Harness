@@ -28,6 +28,7 @@
 /projects.json
 /providers-*.json
 /reviews.json
+/review-journey-*.json
 /run-*.json
 /runs-*.json
 /schedules.json

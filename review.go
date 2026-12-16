@@ -26,17 +26,18 @@ type reviewCoordinator struct {
 }
 
 type reviewPolicy struct {
-	Required   []string `json:"required"`
-	Block      []string `json:"block"`
-	Minimum    int      `json:"minimum"`
-	Risk       string   `json:"risk"`
-	Attempts   int      `json:"attempts"`
-	Tests      []string `json:"tests"`
-	Image      string   `json:"image"`
-	Standards  string   `json:"standards"`
-	Threat     string   `json:"threat"`
-	Related    []string `json:"related"`
-	Strictness string   `json:"strictness"`
+	Required   []string       `json:"required"`
+	Block      []string       `json:"block"`
+	Minimum    int            `json:"minimum"`
+	Risk       string         `json:"risk"`
+	Attempts   int            `json:"attempts"`
+	Tests      []string       `json:"tests"`
+	Image      string         `json:"image"`
+	Journey    *reviewJourney `json:"journey,omitempty"`
+	Standards  string         `json:"standards"`
+	Threat     string         `json:"threat"`
+	Related    []string       `json:"related"`
+	Strictness string         `json:"strictness"`
 }
 
 type reviewGrant struct {
@@ -61,6 +62,7 @@ type reviewGrant struct {
 }
 
 type reviewCheck struct {
+	Frames     int    `json:"frames,omitempty"`
 	Name       string `json:"name"`
 	State      string `json:"state"`
 	Evidence   string `json:"evidence"`
@@ -122,6 +124,8 @@ type review struct {
 	BaseRef     string           `json:"baseRef"`
 	HeadRef     string           `json:"headRef"`
 	Diff        string           `json:"diff,omitempty"`
+	Impact      *reviewImpact    `json:"impact,omitempty"`
+	Seen        []string         `json:"seen,omitempty"`
 	Host        string           `json:"host"`
 	URL         string           `json:"url,omitempty"`
 	Number      int              `json:"number,omitempty"`
@@ -148,6 +152,11 @@ func defaultReviewPolicy() reviewPolicy {
 	}
 }
 func (p reviewPolicy) validate(project Project) error {
+	if p.Journey != nil {
+		if err := p.Journey.validate(p.Image); err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	for _, x := range p.Required {
 		if !slices.Contains(reviewNames, x) {
@@ -263,7 +272,7 @@ func (r *review) decide() {
 		return
 	}
 	r.State = "Blocked"
-	for _, name := range append(slices.Clone(r.Rules.Required), reviewTestNames(r.Rules)...) {
+	for _, name := range append(slices.Clone(r.Rules.Required), r.testNames()...) {
 		i := slices.IndexFunc(r.Checks, func(c reviewCheck) bool { return c.Name == name })
 		if i < 0 || r.Checks[i].State != "Passed" {
 			r.Reason = name + " needs a passing result"
@@ -286,10 +295,13 @@ func (r *review) decide() {
 	r.State = "Ready"
 	r.Reason = "All required checks passed on this revision"
 }
-func reviewTestNames(p reviewPolicy) []string {
+func (r *review) testNames() []string {
 	var v []string
-	for _, t := range p.Tests {
+	for _, t := range r.Rules.Tests {
 		v = append(v, "Test · "+t)
+	}
+	if r.Number == 0 && r.Rules.Journey != nil {
+		v = append(v, journeyName)
 	}
 	return v
 }
@@ -392,7 +404,7 @@ func (a *App) startReview(next review, force bool) (string, error) {
 		next.Findings = nil
 		next.Checks = nil
 		next.Delivery = ""
-		for _, name := range append(slices.Clone(reviewNames), reviewTestNames(next.Rules)...) {
+		for _, name := range append(slices.Clone(reviewNames), next.testNames()...) {
 			next.Checks = append(next.Checks, reviewCheck{Name: name, State: "Queued"})
 		}
 		for i, old := range s.Items {
@@ -405,6 +417,11 @@ func (a *App) startReview(next review, force bool) (string, error) {
 			}
 			if stop := a.reviews.jobs[old.Version]; stop != nil {
 				stop()
+			}
+			if old.Rules.Journey != nil && old.Rules.Journey.Record {
+				if err := a.clearReviewReplay(old); err != nil {
+					return err
+				}
 			}
 			next.Own = next.Own || (old.Own && old.Head == next.Head && old.Base == next.Base)
 			next.History = append(old.History, old.reviewRevision)
@@ -532,6 +549,8 @@ func (a *App) registerReviews(m *http.ServeMux) {
 		for _, r := range s.Items {
 			if project == "" || r.Project == project {
 				r.Diff = ""
+				r.Impact = nil
+				r.Seen = nil
 				r.History = nil
 				r.Remote = nil
 				items = append(items, r)
@@ -596,6 +615,14 @@ func (a *App) handleReview(ctx context.Context, q reviewAction) (any, error) {
 						stop()
 					}
 					interruptReview(r, "Repository settings changed. Run a fresh review.")
+					if r.Rules.Journey != nil && r.Rules.Journey.Record {
+						if err := a.clearReviewReplay(r); err != nil {
+							return err
+						}
+						for i := range r.Checks {
+							r.Checks[i].Frames = 0
+						}
+					}
 					r.Version = uid()
 				}
 			}
@@ -622,6 +649,29 @@ func (a *App) handleReview(ctx context.Context, q reviewAction) (any, error) {
 	}
 	q.Text = redactReview(strings.TrimSpace(q.Text))
 	switch q.Action {
+	case "replay":
+		return a.reviewReplay(r)
+	case "deleteReplay":
+		return true, a.changeReview(r, func(cur *review) error {
+			if err := a.clearReviewReplay(cur); err != nil {
+				return err
+			}
+			for i := range cur.Checks {
+				cur.Checks[i].Frames = 0
+			}
+			return nil
+		})
+	case "viewed", "unviewed":
+		if !slices.Contains(reviewFiles(r.Diff), q.Value) {
+			return nil, errors.New("file is outside this revision")
+		}
+		return true, a.changeReview(r, func(cur *review) error {
+			cur.Seen = slices.DeleteFunc(cur.Seen, func(path string) bool { return path == q.Value })
+			if q.Action == "viewed" {
+				cur.Seen = append(cur.Seen, q.Value)
+			}
+			return nil
+		})
 	case "retry":
 		if r.Merged != nil {
 			return nil, errors.New("already merged")
@@ -703,6 +753,9 @@ func (a *App) handleReview(ctx context.Context, q reviewAction) (any, error) {
 		}
 		return true, a.sendFindings(r, q.IDs, false)
 	case "chat":
+		if !reflect.DeepEqual(r.Rules, s.policy(r.Project, r.Repo)) {
+			return nil, errors.New("repository permissions changed, review this request again before sending context")
+		}
 		if q.Text == "" {
 			return nil, errors.New("enter a question")
 		}
