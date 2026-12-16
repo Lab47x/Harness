@@ -9,7 +9,7 @@
 /web/tools.js text eol=lf linguist-generated=true
 /web/provider-settings.js text eol=lf linguist-generated=true
 /web/vault.js text eol=lf linguist-generated=true
-/extension/pair.js text eol=lf linguist-generated=true
+/extension/*.js text eol=lf linguist-generated=true
 /web/icons.js text eol=lf linguist-generated=true
 /web/THIRD_PARTY.txt text eol=lf
 /review_journey.cjs text eol=lf linguist-generated=true
