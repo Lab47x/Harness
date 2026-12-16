@@ -15,7 +15,7 @@ try{
  page.setDefaultTimeout(4000)
  const project={id:'one',name:'Test',kind:'creative'},channel='UC'+('x'.repeat(22))
  const errors: Error[]=[],posts: unknown[]=[]
- let active=false,items: Task[]=[]
+ let browserStatus: Record<string,string>={},items: Task[]=[]
  page.on('pageerror',e=>errors.push(e))
  await page.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url())
@@ -30,7 +30,7 @@ try{
    }
    return route.fulfill({json:[{id:'scheduleA',projectId:project.id,rate:'daily',enabled:true,waitingId:'onceOnly',prompt:'Synthetic video',next:new Date().toISOString(),youtube:{channel,kids:false,altered:true}}]})
   }
-  if(u.pathname==='/api/browser')return route.fulfill({json:active?{origin:'https://studio.youtube.com',studioGrant:'grant1',studioChannel:channel,studioUntil:new Date(Date.now()+3600000).toISOString()}:{} })
+  if(u.pathname==='/api/browser')return route.fulfill({json:browserStatus})
   return route.abort()
  })
  await page.goto('https://schedule.invalid')
@@ -44,7 +44,13 @@ try{
  await page.waitForSelector('[data-do=check-grant]')
  assert.equal(await page.locator('[type=submit]').isDisabled(),true)
  assert.ok((await page.locator('dialog').innerText()).includes(channel))
- active=true
+ browserStatus={origin:'https://studio.youtube.com',studioGrant:'partial'}
+ await page.click('[data-do=check-grant]')
+ await page.waitForSelector('[data-do=check-grant]')
+ assert.match(await page.locator('[data-grant]').innerText(),/Could not verify the Studio permission/)
+ assert.equal(await page.locator('[type=submit]').isDisabled(),true)
+ assert.deepEqual(posts,[])
+ browserStatus={origin:'https://studio.youtube.com',studioGrant:'grant1',studioChannel:channel,studioUntil:new Date(Date.now()+3600000).toISOString()}
  await page.click('[data-do=check-grant]')
  await page.click('[type=submit]')
  await page.waitForSelector('dialog',{state:'hidden'})
@@ -84,5 +90,5 @@ try{
  await page.evaluate(()=>window.cleanup())
  assert.equal(await page.evaluate(()=>typeof window.started),'undefined')
  assert.deepEqual(errors,[])
- console.log('Approve, Skip, scheduled task notification and refresh passed')
+ console.log('Permission retry, Approve, Skip, scheduled task notification and refresh passed')
 }finally{await browser.close()}

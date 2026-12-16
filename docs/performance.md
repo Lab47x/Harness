@@ -1,6 +1,6 @@
 # Desktop startup and idle use
 
-Run the probe from the source checkout with Node 22 or newer, Go 1.26 or newer and the [native build prerequisites](../README.md#build-and-test-from-source). Use a logged-in desktop with a display. Leave the test windows untouched. The probe prints progress to stderr and writes a JSON report to stdout.
+Run the probe from the source checkout with Node 24 or Node 22.18+, Go 1.26 or newer and the [native build prerequisites](../README.md#build-and-test-from-source). Use a logged-in desktop with a display. Leave the test windows untouched. The probe prints progress to stderr and writes a JSON report to stdout.
 
 ```sh
 node tools/desktop-benchmark.mts --runs=3 --seconds=22 > native.json

@@ -23,7 +23,8 @@ test('local static journey and guided review playback',async t=>{
    .replace(/launch\(\s*\{\s*headless:\s*true\s*\}\s*\)/,"launch({channel:'chrome',headless:true})")
  assert.ok(runner.includes(JSON.stringify(modulePath)) && runner.includes("channel:'chrome'"))
  const journey={page:'index.html',steps:['click #next','expect Welcome'],record:true}
- const run=async(extra: Partial<typeof journey>)=>{
+ // Include the malformed recording flag exercised by the rejection case.
+ const run=async(extra: Partial<typeof journey> | {record:string})=>{
   const {stdout}=await promisify(execFile)(process.execPath,['-e',runner,JSON.stringify({...journey,...extra})],{cwd,timeout:20000,maxBuffer:2300000})
   const evidence=record(JSON.parse(stdout))
   assert(Array.isArray(evidence.frames))
@@ -41,6 +42,7 @@ test('local static journey and guided review playback',async t=>{
  const unrecorded=await run({record:false})
  assert.equal(unrecorded.passed,true)
  assert.equal(unrecorded.frames.length,0)
+ await assert.rejects(run({record:'false'}),{code:1,stdout:''})
 
  const browser=await chromium.launch({channel:'chrome',headless:true})
  t.after(()=>browser.close())
