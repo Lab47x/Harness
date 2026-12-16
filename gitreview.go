@@ -186,17 +186,23 @@ func mergeLocalReview(r *review) error {
 	return nil
 }
 
+func runReviewTest(ctx context.Context, r *review, command string) reviewCheck {
+	c, out := runReviewContainer(ctx, r, "Test · "+command, 64000, "tar -xf - && exec /bin/sh -ec \"$1\"", command)
+	c.Evidence = redactReview(out) + "\n" + c.Evidence
+	return c
+}
+
 // Stream an immutable archive into a disposable, offline container. No host
 // directories, browser profiles or credentials are mounted.
-func runReviewTest(ctx context.Context, r *review, command string) reviewCheck {
-	c := reviewCheck{Name: "Test · " + command, State: "Incomplete"}
+func runReviewContainer(ctx context.Context, r *review, label string, limit int, script string, args ...string) (reviewCheck, string) {
+	c := reviewCheck{Name: label, State: "Incomplete"}
 	if r.HeadRef == "WORKTREE" {
 		c.Evidence = "Commit this snapshot to run an isolated test."
-		return c
+		return c, ""
 	}
-	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:@-]*$`).MatchString(r.Rules.Image) {
+	if r.Number != 0 || !reviewDockerImage.MatchString(r.Rules.Image) {
 		c.Evidence = "Choose a locally available Docker image in review policy."
-		return c
+		return c, ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -205,37 +211,42 @@ func runReviewTest(ctx context.Context, r *review, command string) reviewCheck {
 	stdin, e := archive.StdoutPipe()
 	if e != nil {
 		c.Evidence = e.Error()
-		return c
+		return c, ""
 	}
 	name := "harness-review-" + uid()
-	test := exec.CommandContext(ctx, "docker", "run", "--rm", "--name", name, "-i", "--pull=never", "--network=none", "--read-only", "--user=65534", "--security-opt=no-new-privileges", "--cap-drop=ALL", "--pids-limit=128", "--cpus=2", "--memory=1g", "--tmpfs", "/tmp:rw,exec,size=512m", "--workdir", "/tmp", "--env", "HOME=/tmp", "--entrypoint", "/bin/sh", r.Rules.Image, "-ec", "tar -xf - && exec /bin/sh -ec \"$1\"", "review", command)
-	out := &reviewOutput{limit: 64000}
+	flags := []string{"run", "--rm", "--name", name, "-i", "--pull=never", "--network=none", "--read-only", "--user=65534", "--security-opt=no-new-privileges", "--cap-drop=ALL", "--pids-limit=128", "--cpus=2", "--memory=1g", "--tmpfs", "/tmp:rw,exec,size=512m", "--workdir", "/tmp", "--env", "HOME=/tmp", "--entrypoint", "/bin/sh", r.Rules.Image, "-ec", script, "review"}
+	test := exec.CommandContext(ctx, "docker", append(flags, args...)...)
+	out := &reviewOutput{limit: limit}
 	test.Stdin = stdin
 	test.Stdout = out
-	test.Stderr = out
+	if label != journeyName {
+		test.Stderr = out
+	}
 	if e = archive.Start(); e != nil {
 		c.Evidence = e.Error()
-		return c
+		return c, ""
 	}
 	e = test.Run()
 	stdin.Close()
 	archiveErr := archive.Wait()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || out.exceeded {
 		kill, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		_ = exec.CommandContext(kill, "docker", "kill", name).Run()
-		c.Evidence = ctx.Err().Error()
-		return c
+		c.Evidence = "Test output exceeded the size limit."
+		if ctx.Err() != nil {
+			c.Evidence = ctx.Err().Error()
+		}
+		return c, ""
 	}
-	c.Evidence = redactReview(out.String())
 	if e != nil {
 		c.State = "Failed"
-		c.Evidence += "\n" + e.Error()
+		c.Evidence = e.Error()
 	} else if archiveErr != nil {
-		c.Evidence += "\nArchive unavailable"
+		c.Evidence = "Archive unavailable"
 	} else {
 		c.State = "Passed"
-		c.Evidence += "\nExit code 0"
+		c.Evidence = "Exit code 0"
 	}
-	return c
+	return c, out.String()
 }

@@ -43,6 +43,48 @@ function diffFiles(diff){
  return files
 }
 
+function guidedFiles(r) {
+ const files=diffFiles(r.diff||''), seen=new Set(r.seen||[])
+ const findings=new Map()
+ for(const f of openFindings(r)){
+  const weight=(r.rules.block?.includes(f.priority)?6:3)-levels.indexOf(f.priority)
+  if((findings.get(f.file)?.weight||0)<weight)findings.set(f.file,{weight,priority:f.priority})
+ }
+ const links=r.impact?.matches||[]
+ const refs=new Set(links.map(m=>m.via||m.symbol))
+ for(const f of files){
+  const found=findings.get(f.name), symbols=new Set()
+  for(const row of f.rows){
+   if(row.kind===' ')continue
+   for(const term of row.raw.match(/[A-Za-z_][A-Za-z0-9_]*/g)||[])if(refs.has(term))symbols.add(term)
+  }
+  f.references=links.filter(m=>symbols.has(m.via||m.symbol))
+  f.priority=found?.priority
+  f.weight=found?.weight||0
+  f.seen=seen.has(f.name)
+ }
+ return files.sort((a,b)=>b.weight-a.weight||b.references.length-a.references.length||(b.added+b.removed)-(a.added+a.removed))
+}
+
+function impact(r,files) {
+ const {trees=[],matches=[],limited}=r.impact||{}
+ const rows=matches||[],groups=[...new Set(rows.map(m=>m.via||m.symbol))]
+ return `<div class="rv-overview"><div class="rv-heading"><h3>Reference map</h3><small>${rows.length} sampled matches</small></div>
+ <p>Follow changed names to possible callers, then to their references. Matches are text-based and may include unrelated names.</p>
+ ${limited?'<p class="rv-delivery">Some trees or references were unavailable or exceeded the sample limit.</p>':''}
+ <div class="rv-diagram">${(trees||[]).map(t=>`<code title="${text(t.commit)}">${text(name(t.repo))} · ${text(abbrev(t.commit))}</code>`).join('')}</div>
+ ${groups.map(symbol=>`<section class="rv-flow">
+ <div class="rv-diagram"><b>${text(symbol)}</b>${files.flatMap((f,i)=>f.references.some(m=>(m.via||m.symbol)===symbol)?[button('file',f.name,'file-code-2','rv-node',i)]:[]).join('')}</div>
+ ${rows.filter(m=>(m.via||m.symbol)===symbol).map(m=>{
+   const tree=trees[m.tree],path=tree.repo===r.repo&&r.head===tree.commit?files.findIndex(f=>f.name===m.path):-1
+   const label=name(tree.repo)+' / '+m.path+' · '+m.line
+   return `<div class="rv-flow-edge">${icon('arrow-right',14)}${m.via?`<code>${text(m.symbol)}</code>${icon('arrow-right',14)}`:''}
+    ${m.caller?`<b>${text(m.caller)}</b>`:''}
+    ${path<0?`<small>${text(label)}</small>`:button('file',label,'','rv-link',path)}
+    <pre>${text(m.snippet.trim())}</pre></div>`
+ }).join('')}</section>`).join('')||'<p>No matching references in the sampled commits.</p>'}</div>`
+}
+
 export async function renderReviews(root,project,projects){
  const base='/api/reviews', available=projects.filter(p=>p.kind==='coding')
  let active=available.find(p=>p.id===project?.id)||available[0], projectID=active?.id||'', section='Inbox', tab='Overview'
@@ -69,7 +111,8 @@ export async function renderReviews(root,project,projects){
   if(!keep||current?.version!==next.version){tab='Overview';file=0;selectedLines.clear()}
   if(!projectID){active=available.find(p=>p.id===pid);data=await get('',pid)}
   if(disconnected()||seq!==sequence)return
-  current=next;files=diffFiles(next.diff||'');file=Math.min(file,Math.max(0,files.length-1))
+  const path=keep&&current?.version===next.version?files[file]?.name:null
+  current=next;files=guidedFiles(next);file=Math.max(0,files.findIndex(f=>f.name===path))
   drawDetail();schedule()
  }
  function schedule(){
@@ -184,6 +227,15 @@ export async function renderReviews(root,project,projects){
     ${field('Approved tests, one per line',area('tests',p.tests?.join('\n'),'go test ./...'))}
     <p>For local commits these commands run in a temporary, offline Docker container. For hosted requests enter the exact CI job names.</p>
     ${field('Local Docker image',input('image',p.image,'Preinstalled image, ideally pinned by digest'))}
+    ${check('journey','Require a browser journey for local commits',!!p.journey)}
+    <section class="rv-journey">
+     <p>Run a static page from the reviewed commit in the offline Docker image. Requires Node, Playwright and Chromium in that image. Hosted changes use the CI tests above.</p>
+     ${field('Page in repository',input('entry',p.journey?.page,'public/index.html'))}
+     ${field('Steps · up to eight, end with expect',area('steps',p.journey?.steps.join('\n'),'click #continue\nexpect Welcome'))}
+     <p>Use a CSS selector after click and exact visible text after expect. Use synthetic data only.</p>
+     ${check('record','Save a local screenshot after each step',p.journey?.record)}
+     <p>Screenshots may include sensitive content. They stay on this device until deleted or replaced by a fresh review.</p>
+    </section>
     </details>
     <h4>Git host</h4><select name="provider">${options(['Local','GitHub','GitLab'],g.provider||'Local')}</select>
     <section class="rv-remote">
@@ -196,6 +248,7 @@ export async function renderReviews(root,project,projects){
     </section>
    </div><div class="rv-effective"></div>`,'Save rules',async f=>{
     const policy={required:f.getAll('required'),block:f.getAll('block'),minimum:Number(f.get('minimum')),risk:f.get('risk'),attempts:Number(f.get('attempts')),tests:list(f.get('tests')),image:f.get('image').trim(),standards:f.get('standards'),threat:f.get('threat'),related:f.getAll('related'),strictness:f.get('strictness')}
+    if(f.has('journey'))policy.journey={page:f.get('entry').trim(),steps:list(f.get('steps')),record:f.has('record')}
     const provider=f.get('provider'),grant={provider}
     if(provider!=='Local'){
      for(const k of ['monitor','outside','drafts','push','create','publish','report','merge','protect'])grant[k]=f.has(k)
@@ -209,9 +262,10 @@ export async function renderReviews(root,project,projects){
    const refresh=()=>{
     const f=new FormData(form)
     form.querySelector('.rv-remote').hidden=f.get('provider')==='Local'
+    form.querySelector('.rv-journey').hidden=!f.has('journey')
     form.elements.server.closest('label').hidden=f.get('provider')!=='GitLab'
     form.elements.protect.closest('label').hidden=f.get('provider')!=='GitHub'
-    form.querySelector('.rv-effective').textContent=`Requires ${f.getAll('required').join(', ')||'no checks'} and ${list(f.get('tests')).length} tests. Blocks ${f.getAll('block').join(', ')||'no priorities'}. Saving invalidates existing results.`
+    form.querySelector('.rv-effective').textContent=`Requires ${f.getAll('required').join(', ')||'no checks'} and ${list(f.get('tests')).length} tests${f.has('journey')?' plus a local browser journey':''}. Blocks ${f.getAll('block').join(', ')||'no priorities'}. Saving invalidates existing results.`
    }
    form.oninput=refresh
    form.elements.repo.onchange=e=>configure(e.target.value)
@@ -222,8 +276,10 @@ export async function renderReviews(root,project,projects){
   const r=current,g=grant(r.repo),open=openFindings(r),busy=r.state==='Reviewing',stale=['Stale','Closed','Merged'].includes(r.state)
   const blockers=open.filter(f=>r.rules.block?.includes(f.priority))
   const priority=levels.find(x=>open.some(f=>f.priority===x))
-  const tabs=['Overview','Changes','Findings','Discussion','History']
-  const names=files.slice(0,6).map(f=>f.name.split('/')[0])
+  const tabs=['Overview','Changes','Impact','Findings','Discussion','History']
+  const viewed=files.filter(f=>f.seen).length
+  const nextFile=files.findIndex(f=>!f.seen)
+  const frames=r.checks.find(c=>c.name==='Browser journey')?.frames
   page.innerHTML=`<div class="rv-bar">${button('back','Inbox','arrow-left','rv-link')}<span class="rv-slash">/</span>${text(name(r.repo))}${r.number?' #'+r.number:''}
   <span class="rv-spacer"></span>${settingsBtn()}
   ${!r.merged?button(busy?'stop':'retry',busy?'Stop':'Re-review',busy?'square':'refresh-cw'):''}
@@ -237,7 +293,7 @@ export async function renderReviews(root,project,projects){
   <div class="rv-pane"></div>`
   const checkRows=(items,rules=r.rules)=>items.map(c=>`<details class="rv-result"><summary>
   ${icon(c.state==='Passed'?'circle-check':c.state==='Changes requested'?'circle-alert':'circle-dashed',16)}
-  <b>${text(c.name)}</b>${rules.required?.includes(c.name)||c.name.startsWith('Test ·')?'<small>Required</small>':''}
+  <b>${text(c.name)}</b>${rules.required?.includes(c.name)||c.name.startsWith('Test ·')||c.name==='Browser journey'?'<small>Required</small>':''}
   <span class="rv-spacer"></span>${badge(c.state)}</summary>
   <div>${text(c.evidence||'Awaiting evidence')}${c.state==='Passed'&&checks.includes(c.name)?'<br>Confidence '+c.confidence+'/5':''}</div></details>`).join('')
   let pane=''
@@ -245,14 +301,17 @@ export async function renderReviews(root,project,projects){
    pane=`<div class="rv-overview">
     ${r.description?`<details class="rv-result"><summary>Request description ${icon('chevron-down',13)}</summary><div>${text(r.description)}</div></details>`:''}
     <p>${text(r.summary||(busy?'Assessing this revision…':r.reason))}</p>
-    ${names.length?`<div class="rv-diagram">${icon('git-commit-horizontal',16)}<code>${text(abbrev(r.base))}</code>${icon('arrow-right',14)}${[...new Set(names)].map(n=>button('folder',n,'','rv-node',n)).join('')}${icon('arrow-right',14)}<code>${text(abbrev(r.head))}</code></div>`:''}
+    ${files.length?`<div class="rv-heading"><h3>Guided review</h3><small>${viewed} of ${files.length} viewed</small></div>
+    <div class="rv-diagram">${files.slice(0,4).map((f,i)=>button('file',f.name,f.seen?'check':'','rv-node',i)).join('')}
+    ${button('tab',(r.impact?.matches?.length||0)+' references','arrow-right','rv-link','Impact')}</div>`:''}
     <div class="rv-heading"><h3>Checks</h3><small>${text(r.summary?r.reason:'')}</small></div>${checkRows(r.checks)}
+    ${frames?`<div class="rv-actions">${button('replay','Replay '+frames+' steps','play')}${button('deleteReplay','Delete recording','trash-2','rv-link')}</div>`:''}
     ${r.draft?'<p>Mark this request ready for review on the host before merging.</p>':''}
     ${r.number&&!g.merge&&!stale?'<p>Enable Allow manual merge in repository settings to merge through Harness.</p>':''}
     ${!r.number&&!r.target&&!stale?'<p>Check out the intended base branch and re-review before merging.</p>':''}
     ${r.delivery?`<p class="rv-delivery">${text(r.delivery)}</p>`:''}
     ${r.headRef==='WORKTREE'?'<p>Commit changes on a separate branch for merge review.</p>':''}
-    <div class="rv-actions">${button('tab','Walk through changes','list-tree','btn sm','Changes')}
+    <div class="rv-actions">${button('file',viewed&&nextFile>=0?'Resume walkthrough':'Walk through changes','list-tree','btn sm',Math.max(0,nextFile))}
     ${blockers.length?button('tab','Inspect blockers · '+blockers.length,'circle-alert','btn sm','Findings'):''}
     ${!r.number&&r.own&&g.create&&g.push&&!stale?button('open','Push and open request','git-pull-request'):''}</div>
     ${r.number&&!stale?`<div class="rv-heading"><h3>${text(g.provider)} · In-app only</h3></div><p>${text(r.url)}</p>
@@ -262,14 +321,19 @@ export async function renderReviews(root,project,projects){
       ${g.publish&&g.create&&!r.outside?button('description','Edit description'):''}
      </div>`:''}
     </div>`
+  }else if(tab==='Impact'){
+   pane=impact(r,files)
   }else if(tab==='Changes'){
    const f=files[file]
    if(f){
-    const groups=Map.groupBy?Map.groupBy(files,f=>f.name.includes('/')?f.name.split('/')[0]:'Root'):new Map([['Files',files]])
     pane=`<div class="rv-diff"><aside>
-     ${[...groups].map(([folder,items])=>`<h4>${text(folder)}</h4>${items.map(item=>button('file',item.name,'file-code-2',item===f?'rv-file active':'rv-file',files.indexOf(item))).join('')}`).join('')}</aside>
+     <h4>${viewed} of ${files.length} viewed</h4>
+     ${files.map((item,i)=>button('file',(item.priority?item.priority+' · ':'')+item.name,item.seen?'circle-check':'file-code-2',item===f?'rv-file active':'rv-file',i)).join('')}</aside>
      <div class="rv-patch"><header><b>${text(f.name)}</b><small>+${f.added} −${f.removed}</small><span class="rv-spacer"></span>
       ${button('prev','Previous file · K','chevron-up','icon-btn','',!file)}${file+1}/${files.length}${button('next','Next file · J','chevron-down','icon-btn','',file===files.length-1)}</header>
+      <div class="rv-actions"><small>${f.priority?'Open '+text(f.priority)+' finding':f.references.length?'Possible callers':'Review the patch'}</small>
+      ${f.references.length?button('tab',f.references.length+' references','arrow-right','rv-link','Impact'):''}
+      <span class="rv-spacer"></span>${button(f.seen?'unviewed':'viewed',f.seen?'Mark unviewed':'Viewed · next','check','btn sm',f.name)}</div>
       ${open.filter(v=>v.file===f.name).map(v=>button('showFinding',v.priority+' · '+v.line+' · '+v.impact,'message-square','rv-inline-note',v.id)).join('')}
       <div class="rv-code">${f.rows.map(({line,old,kind,raw},i)=>`<button class="rv-line ${selectedLines.has(i)?'selected':''}" data-line="${line}" data-kind="${kind}" data-rv="line" data-value="${i}"><span>${old}</span><span>${line}</span><code>${text(raw)}</code></button>`).join('')}</div>
       <div class="rv-actions"><small id="rv-select">${selectedLines.size} lines selected</small>${button('ask','Ask reviewer','messages-square')}${button('note','Add note','message-square')}</div>
@@ -299,6 +363,36 @@ export async function renderReviews(root,project,projects){
   }
   find('.rv-pane').innerHTML=pane
  }
+ async function replay(){
+  const version=current.version,frames=(await post('replay')).frames
+  if(disconnected()||current?.version!==version)return
+  const j=current.rules.journey
+  const labels=['Open '+j.page,...j.steps]
+  const box=modal('Browser journey · '+abbrev(current.head),`<section class="rv-player"><img alt="Recorded browser step"><p></p>
+   <div class="rv-inline">${button('back','Previous') }${button('run','Play','play')}${button('forward','Next')}</div></section>`,850)
+  const player=box.querySelector('.rv-player'),[prev,run,next]=player.querySelectorAll('button')
+  let step=0,tick
+  const stop=()=>{clearInterval(tick);tick=null;run.textContent='Play'}
+  const show=n=>{
+   if(!box.open||!player.isConnected||current?.version!==version){stop();return}
+   step=n
+   player.querySelector('img').src='data:image/jpeg;base64,'+frames[n]
+   player.querySelector('p').textContent=(n+1)+' / '+frames.length+' · '+labels[n]
+   prev.disabled=n===0;next.disabled=n===frames.length-1
+   if(next.disabled)stop()
+  }
+  prev.onclick=()=>{stop();show(step-1)}
+  next.onclick=()=>{stop();show(step+1)}
+  run.disabled=frames.length===1
+  run.onclick=()=>{
+   if(tick){stop();return}
+   if(next.disabled)show(0)
+   run.textContent='Pause'
+   tick=setInterval(()=>show(step+1),1200)
+  }
+  box.addEventListener('close',stop,{once:true})
+  show(0)
+ }
  function abbrevTarget(s){return /^[a-f\d]{40,64}$/.test(s)?abbrev(s):s}
  function goFile(index){
   selectedLines.clear();file=Math.max(0,Math.min(files.length-1,index));tab='Changes';drawDetail()
@@ -318,6 +412,7 @@ export async function renderReviews(root,project,projects){
    drafts.delete(key)
    if(!external)tab='Discussion'
   })
+  form.elements.text.dataset.voiceContext=JSON.stringify([id,version,action,parent,tab==='Changes'?f?.name:'',...[...selectedLines].map(i=>[f.rows[i].old,f.rows[i].line])])
   form.elements.text.oninput=e=>drafts.set(key,e.target.value)
   form.elements.text.focus()
  }
@@ -346,7 +441,21 @@ export async function renderReviews(root,project,projects){
     if(target.dataset.finding)scrollFinding(target.dataset.finding)
     return
    case 'showFinding':return scrollFinding(value)
-   case 'folder':return goFile(files.findIndex(f=>f.name.split('/')[0]===value))
+   case 'replay':return replay()
+   case 'deleteReplay':return dialog('Delete local recording?',`<p>${text(r.title)} · ${text(abbrev(r.head))}. The test result will remain.</p>`,'Delete recording',async()=>{await post(action)})
+   case 'viewed':case 'unviewed':{
+    await post(action,{value})
+    if(disconnected()||current?.version!==r.version)return
+    const f=files.find(f=>f.name===value)
+    if(f)f.seen=action==='viewed'
+    if(action==='viewed'){
+     const next=files.findIndex((x,i)=>i>file&&!x.seen)
+     const unviewed=next<0?files.findIndex(x=>!x.seen):next
+     if(unviewed>=0)return goFile(unviewed)
+     selectedLines.clear();tab='Overview'
+    }
+    return drawDetail()
+   }
    case 'prev':case 'next':return goFile(file+(action==='next'?1:-1))
    case 'file':return goFile(Number(value))
    case 'line':

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,42 +32,6 @@ func reviewTerms(diff string) []string {
 		}
 	}
 	return terms
-}
-
-// Query only the exact committed tree, using fixed search strings. Only selected
-// repositories in the originating project can contribute caller evidence.
-func reviewReferences(repo, ref string, terms []string) string {
-	if len(terms) == 0 {
-		return ""
-	}
-	sha, e := reviewCommit(repo, ref)
-	if e != nil {
-		return ""
-	}
-	args := []string{"grep", "--no-color", "--no-textconv", "-n", "-I", "-F", "-w"}
-	for _, term := range terms {
-		args = append(args, "-e", term)
-	}
-	lines, e := reviewGit(repo, append(args, sha, "--")...)
-	if e != nil {
-		return ""
-	}
-	out := strings.Builder{}
-	for _, line := range strings.Split(lines, "\n") {
-		row, ok := strings.CutPrefix(line, sha+":")
-		file, _, found := strings.Cut(row, ":")
-		if !ok || !found || !workPath(file) || !utf8.ValidString(row) || len(row) > 400 || redactReview(row) != row {
-			continue
-		}
-		if out.Len() == 0 {
-			fmt.Fprintf(&out, "\nReferences in %s at %s:\n", filepath.Base(repo), sha)
-		}
-		out.WriteString(row + "\n")
-		if out.Len() > 6500 {
-			break
-		}
-	}
-	return out.String()
 }
 
 func (h reviewHostClient) source(r *review, path string) (string, error) {
@@ -125,38 +88,11 @@ func (a *App) reviewContext(r *review) string {
 			fmt.Fprintf(&b, "\n%s at reviewed revision:\n%s", file, content)
 		}
 	}
-	terms := reviewTerms(r.Diff)
-	if r.Number == 0 {
-		ref := r.Head
-		if r.HeadRef == "WORKTREE" {
-			ref = r.Base
-		}
-		b.WriteString(reviewReferences(r.Repo, ref, terms))
+	impact := r.Impact
+	if impact == nil {
+		impact = a.reviewImpact(r)
 	}
-	for _, repo := range r.Rules.Related {
-		if b.Len() > 68000 || !slices.Contains(p.Repos, repo) || repo == r.Repo {
-			continue
-		}
-		refs := reviewReferences(repo, "HEAD", terms)
-		if refs != "" {
-			b.WriteString(refs)
-			continue
-		}
-		names, e := reviewGit(repo, "ls-tree", "-r", "--name-only", "HEAD")
-		if e != nil {
-			continue
-		}
-		fmt.Fprintf(&b, "\nRelated paths in %s:\n", filepath.Base(repo))
-		start := b.Len()
-		for _, path := range strings.Split(names, "\n") {
-			if workPath(path) {
-				b.WriteString(path + "\n")
-			}
-			if b.Len()-start > 3000 {
-				break
-			}
-		}
-	}
+	b.WriteString(impact.describe(p, r))
 	return redactReview(b.String())
 }
 func (a *App) reviewChat(r *review, question string) string {

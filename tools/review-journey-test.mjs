@@ -1,0 +1,81 @@
+// Run the same embedded journey on synthetic pages only. Product reviews
+// always run in offline containers. No checkout is served by this fixture.
+import assert from 'node:assert/strict'
+import {execFile} from 'node:child_process'
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises'
+import {createRequire} from 'node:module'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {promisify} from 'node:util'
+import test from 'node:test'
+import {chromium} from 'playwright-core'
+
+test('local static journey and guided review playback',async t=>{
+ const cwd=await mkdtemp(join(tmpdir(),'review-fixture-'))
+ t.after(()=>rm(cwd,{recursive:true,force:true}))
+ await mkdir(join(cwd,'site'))
+ await writeFile(join(cwd,'site','index.html'),`<button id="next">Next</button><p>Start</p><script src="test.js"></script>`)
+ await writeFile(join(cwd,'site','test.js'),`document.querySelector('button').onclick=()=>document.querySelector('p').textContent='Welcome'`)
+ const modulePath=createRequire(import.meta.url).resolve('playwright-core')
+ const runner=(await readFile(new URL('../review_journey.cjs',import.meta.url),'utf8'))
+   .replace("require('playwright')",'require('+JSON.stringify(modulePath)+')')
+   .replace('launch({headless:true})',"launch({channel:'chrome',headless:true})")
+ const journey={page:'index.html',steps:['click #next','expect Welcome'],record:true}
+ const run=async extra=>JSON.parse((await promisify(execFile)(process.execPath,['-e',runner,JSON.stringify({...journey,...extra})],{cwd,timeout:20000,maxBuffer:2300000})).stdout)
+ const evidence=await run({})
+ assert.equal(evidence.passed,true)
+ assert.equal(evidence.completed,2)
+ assert.equal(evidence.frames.length,3)
+ assert.ok(evidence.frames.every(frame=>frame.startsWith('/9j/')))
+ assert.notEqual(evidence.frames[0],evidence.frames[1])
+ const failed=await run({page:'absent.html'})
+ assert.equal(failed.passed,false)
+ assert.equal(failed.frames.length,0)
+ const unrecorded=await run({record:false})
+ assert.equal(unrecorded.passed,true)
+ assert.equal(unrecorded.frames.length,0)
+
+ const browser=await chromium.launch({channel:'chrome',headless:true})
+ t.after(()=>browser.close())
+ const context=await browser.newContext({serviceWorkers:'block'})
+ const project={id:'demo',name:'Client',kind:'coding',repos:['/app']}
+ const rules={required:['Classification'],block:['P1'],journey,tests:[]}
+ const review={id:'review',project:project.id,repo:'/app',version:'version',state:'Ready',rules,
+   title:'Check onboarding',head:'0123456789',seen:[],checks:[{name:'Browser journey',state:'Passed',frames:3}],
+   impact:{trees:[{repo:'/client',commit:'987654321'}],matches:[{tree:0,path:'home.js',line:42,symbol:'Onboard',caller:'Home',snippet:'Onboard()'}]},
+   diff:'diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-before\n+after\ndiff --git a/z.js b/z.js\n@@ -1 +1 @@\n-before\n+Onboard()'}
+ const files=new Set(['/ui.js','/icons.js','/reviews.js'])
+ await context.route('**/*',async route=>{
+  const req=route.request(),u=new URL(req.url())
+  if(u.origin!=='https://fixture.invalid')return route.abort()
+  if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:'<dialog id="modal"></dialog><div id="toast"></div><main></main>'})
+  if(files.has(u.pathname))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('../web'+u.pathname,import.meta.url),'utf8')})
+  if(u.pathname!=='/api/reviews')return route.abort()
+  if(req.method()==='GET')return route.fulfill({json:u.searchParams.get('id')?review:{items:[review],policies:{'/app':rules},grants:{}}})
+  const data=req.postDataJSON()
+  if(data.version!==review.version)return route.abort()
+  if(data.action==='replay')return route.fulfill({json:evidence})
+  if(data.action==='viewed'){review.seen.push(data.value);return route.fulfill({json:true})}
+  return route.abort()
+ })
+ const page=await context.newPage()
+ page.setDefaultTimeout(4000)
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ await page.goto('https://fixture.invalid/')
+ await page.evaluate(async p=>{const ui=await import('/reviews.js');await ui.renderReviews(document.querySelector('main'),p,[p])},project)
+ const click=name=>page.getByRole('button',{name,exact:true}).first().click()
+ await page.locator('[data-rv=detail]').click()
+ await click('Replay 3 steps')
+ await click('Next')
+ assert.match(await page.locator('.rv-player p').innerText(),/click #next/)
+ await click('Close')
+ await click('Impact')
+ assert.match(await page.locator('.rv-flow-edge').innerText(),/home\.js/)
+ await click('Changes 2')
+ assert.equal(await page.locator('.rv-patch header b').innerText(),'z.js')
+ await click('Viewed · next')
+ await page.locator('.rv-patch header b').filter({hasText:'a.js'}).waitFor()
+ assert.deepEqual(review.seen,['z.js'])
+ assert.deepEqual(errors,[])
+})
