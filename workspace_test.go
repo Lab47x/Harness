@@ -227,3 +227,41 @@ func TestActiveProposalHistory(t *testing.T) {
 		t.Fatal("cross-project access")
 	}
 }
+
+func TestFocusedTaskDuringCompletion(t *testing.T) {
+	a := &App{dir: t.TempDir()}
+	run := newRun("alpha", "finish this task")
+	run.Status = "running"
+	if err := a.recordRun(run); err != nil {
+		t.Fatal(err)
+	}
+
+	// Model the completion section of launch. Readers opening this task
+	// during the transition must see the saved result when the lock opens.
+	a.engine.mu.Lock()
+	a.engine.active = map[string]*runJob{"alpha": {id: run.ID}}
+	const readers = 8
+	started := make(chan struct{})
+	results := make(chan []Run, readers)
+	for range readers {
+		go func(id string) {
+			started <- struct{}{}
+			results <- a.taskTurns("alpha", id)
+		}(run.ID)
+	}
+	for range readers {
+		<-started
+	}
+	run.Status = "complete"
+	err := a.save("run-"+run.ID, run)
+	delete(a.engine.active, "alpha")
+	a.engine.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range readers {
+		if turns := <-results; len(turns) != 1 || turns[0].Status != "complete" || turns[0].Error != "" {
+			t.Errorf("unexpected focused task after completion: %+v", turns)
+		}
+	}
+}
