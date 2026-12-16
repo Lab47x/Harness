@@ -1,3 +1,4 @@
+import {sourceAnalysis} from './source-analysis.js'
 import {api,esc,icon,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate,activeStudioGrant} from './ui.js'
 import {workflows,workflowResults,openDraft} from './workflows.js'
 
@@ -41,6 +42,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   <div class="cr-compose"><div class="cr-modes"></div><div class="cr-attached" role="status" hidden></div><div class="cr-input"></div></div>
  </section></div>`
  const el=q=>$(q,root)
+ const analysis=sourceAnalysis({projectId,root,chosen,refresh:sources})
  const input=composer('Describe an edit or ask for a new version…',async prompt=>{
   if(active())throw Error('Wait for the current version or stop it first.')
   if(kind==='image'&&!state.hasImageKey){imageSettings();throw Error('Connect your image model to continue.')}
@@ -57,7 +59,9 @@ export async function creative(root,{project,account,showProject},composer,selec
    request.youtube=approval.target
    request.studioGrant=approval.id
   }
+  const consume=analysis.bind(request)
   const next=await post(request)
+  consume()
   if(!root.isConnected)return
   state=next
   if(state.items[0]?.status==='complete')current=state.items[0].id
@@ -123,6 +127,7 @@ export async function creative(root,{project,account,showProject},composer,selec
  function sources(){
   const list=state.sources
   for(const id of chosen)if(!list.some(s=>s.id===id))chosen.delete(id)
+  analysis.sync(list)
   el('[data-count]').textContent=chosen.size?chosen.size+' selected':list.length||''
   el('.cr-sources').innerHTML=list.length?list.map((s,i)=>{
    const link=s.kind==='link',picked=chosen.has(s.id)
@@ -294,6 +299,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   $('[data-do=recheck]',m).onclick=async()=>{state=await read();setMode(kind);if(state.ffmpeg)closeModal();toast(state.ffmpeg?'Video tools available':'FFmpeg or ffprobe is still missing.')}
  }
  function inspectSource(s){
+  if(["video","audio"].includes(s.kind))return analysis.open(s,playback(s))
   if(s.kind!=='link'){
    modal(s.name,`<div class="cr-inspect">${playback(s)}</div>`,720);return
   }
