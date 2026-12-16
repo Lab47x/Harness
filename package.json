@@ -14,7 +14,7 @@
     "generate": "node tools/typescript.mts --write",
     "typecheck": "tsc -p tools && node tools/typescript.mts --check && node tools/assets.mts --check",
     "test": "npm run typecheck && go test ./... && npm run test:modules",
-    "test:modules": "node --test tools/desktop-ready-test.mjs tools/extension-test.mjs tools/voice-test.mts tools/vault-session-test.mjs tools/studio-grant-test.mts tools/transport-test.mts",
+    "test:modules": "node --test tools/assets-test.mts tools/desktop-ready-test.mjs tools/extension-test.mjs tools/voice-test.mts tools/vault-session-test.mjs tools/studio-grant-test.mts tools/transport-test.mts",
     "dev": "go run . -web 4782 -dev",
     "build": "bash build.sh",
     "test:ui": "node tools/smoke.mjs",
