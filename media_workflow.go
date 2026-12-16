@@ -82,7 +82,18 @@ func (a *App) changeWorkflow(p Project, q mediaAction) error {
 		if len([]rune(w.ChannelNotes)) > 6000 || modelRedact(w.ChannelNotes) != w.ChannelNotes {
 			return errors.New("use up to 6000 characters of public research without credentials")
 		}
-		w.NotesDate = time.Now().UTC().Format(time.DateOnly)
+		// Duplicating a workflow does not make its research more recent.
+		for _, prior := range all {
+			if prior.ChannelNotes != w.ChannelNotes || prior.NotesDate == "" {
+				continue
+			}
+			if w.NotesDate == "" || prior.NotesDate < w.NotesDate {
+				w.NotesDate = prior.NotesDate
+			}
+		}
+		if w.NotesDate == "" {
+			w.NotesDate = time.Now().UTC().Format(time.DateOnly)
+		}
 	}
 	if w.Name == "" || len(w.Name) > 150 || w.Prompt == "" || len(w.Prompt) > 16000 || modelRedact(w.Name+"\n"+w.Prompt) != w.Name+"\n"+w.Prompt {
 		return errors.New("supply a short workflow name and instructions without credentials")

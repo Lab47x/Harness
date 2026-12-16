@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestChannelEvidenceChoice(t *testing.T) {
@@ -76,4 +77,50 @@ func TestChannelNotesPermissionAndSource(t *testing.T) {
 	if err := a.researchBrief(t.Context(), p, all[0], &x, nil); err != nil || !strings.Contains(x.Research, "Original angle") || !strings.Contains(x.Research, all[0].NotesDate) || len(x.Evidence) != 0 {
 		t.Fatal("saved material was represented as current uploads", err, x.Research)
 	}
+}
+
+func TestChannelNotesCopyDate(t *testing.T) {
+	a := &App{dir: t.TempDir()}
+	p := Project{ID: "test", Kind: "creative"}
+	w := creativeWorkflow{Name: "Study", Prompt: "Summarise", Kind: "text", NotesOnly: true, ChannelNotes: "Garden footage", NotesDate: "1999-01-01"}
+	save := func() []creativeWorkflow {
+		t.Helper()
+		if err := a.changeWorkflow(p, mediaAction{Workflow: &w}); err != nil {
+			t.Fatal(err)
+		}
+		var all []creativeWorkflow
+		if err := a.load("workflows-"+p.ID, &all); err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	original := save()
+	original[0].NotesDate = "2001-02-03"
+	if err := a.save("workflows-"+p.ID, original); err != nil {
+		t.Fatal(err)
+	}
+	w.Prompt = "Change the opening"
+	duplicates := save()
+	if got := duplicates[0].NotesDate; got != "2001-02-03" {
+		t.Fatalf("copy date = %q, want original date", got)
+	}
+	duplicates[0].NotesDate = "2002-01-01"
+	if err := a.save("workflows-"+p.ID, duplicates); err != nil {
+		t.Fatal(err)
+	}
+	if got := save()[0].NotesDate; got != "2001-02-03" {
+		t.Fatalf("copy date = %q, want earliest date", got)
+	}
+	checkFresh := func() {
+		t.Helper()
+		before := time.Now().UTC().Format(time.DateOnly)
+		if got := save()[0].NotesDate; got != before && got != time.Now().UTC().Format(time.DateOnly) {
+			t.Fatalf("new notes date = %q, want today", got)
+		}
+	}
+	p.ID = "other"
+	checkFresh()
+	p.ID = "test"
+	w.ChannelNotes = "Updated garden footage"
+	checkFresh()
 }
