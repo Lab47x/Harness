@@ -4,7 +4,7 @@ const endpoint = '/api/vault'
 const action = (op, data = {}) => api(endpoint, {op, ...data})
 const text = value => esc(String(value ?? ''))
 const btn = (id, label, glyph = '', style = '') => `<button type="button" class="btn ${style}" data-op="${id}">${glyph ? icon(glyph, 15) : ''}${label}</button>`
-let current, timer
+let current, timer, lockRevision = 0
 function arm(page, reply) {
   clearTimeout(timer)
   timer=null
@@ -12,15 +12,22 @@ function arm(page, reply) {
   timer = setTimeout(() => lock(page), Math.max(0, reply.expires - Date.now()))
 }
 async function lock(page) {
+  const revision = ++lockRevision
   clearTimeout(timer)
-  if (page?.isConnected) page.replaceChildren()
+  timer = null
+  if (page?.isConnected) page.erase()
   try {
     const reply = await action('lock')
-    if (page?.isConnected && current === page) page.draw(reply)
+    if (revision === lockRevision && page?.isConnected && current === page) page.draw(reply)
   } catch {
-    if (page?.isConnected) page.textContent = 'Could not confirm lock. Reopen Logins.'
+    if (revision === lockRevision && page?.isConnected) page.textContent = 'Could not confirm lock. Reopen Logins.'
   }
 }
+window.addEventListener('harness-vault-locked', () => {
+  // Native code has already cleared the key. Clear the form immediately,
+  // then confirm the lock in case an unlock request was still in flight.
+  if (current) lock(current)
+})
 window.addEventListener('harness-suspended', () => {
   if (current && timer) lock(current)
 })
@@ -121,7 +128,17 @@ export async function renderVault(root,project,projects=[]) {
   root.replaceChildren(page)
   current=page
   let data,mode='',id='',busy=false
+  let operationRevision = lockRevision
+  page.erase = () => {
+    page.replaceChildren()
+    data = null
+    id = mode = ''
+  }
   function draw(reply=data,next='',selected=id) {
+    if (reply.open && operationRevision !== lockRevision) {
+      void lock(current)
+      return
+    }
     if (!page.isConnected) return
     data=reply
     mode=next
@@ -149,9 +166,11 @@ export async function renderVault(root,project,projects=[]) {
   const run=async task=>{
     if(busy)return
     busy=true
+    operationRevision = lockRevision
     page.setAttribute('aria-busy','true')
     try {await task()}
     catch(err) {
+      if (operationRevision !== lockRevision) return
       const alert=page.querySelector('[role=alert]')
       if(alert)alert.textContent=err.message
       else page.textContent=err.message
@@ -196,6 +215,7 @@ export async function renderVault(root,project,projects=[]) {
         const replace=fd.getAll('replace').map(Number)
         const reply=await action('import',{previewId:data.preview.id,rows:[...fd.getAll('rows').map(Number),...replace],replace})
         draw(reply)
+        if (operationRevision !== lockRevision) return
         page.querySelector('.secure-title').insertAdjacentHTML('afterend',info(`Imported ${reply.imported}. Verify the logins, then remove the original CSV and any copies.`))
         return
       }

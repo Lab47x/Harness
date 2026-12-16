@@ -21,6 +21,8 @@ const desktopBuild = true
 func launchDesktop(d *desktop, h http.Handler) error {
 	start := time.Now()
 	var verified atomic.Bool
+	watchCtx, stopWatching := context.WithCancel(context.Background())
+	defer stopWatching()
 	opts := &options.App{
 		Title: "Harness", Width: 1280, Height: 832, MinWidth: 820, MinHeight: 580,
 		BackgroundColour: options.NewRGB(255, 255, 255), AssetServer: &assetserver.Options{Handler: h},
@@ -28,6 +30,13 @@ func launchDesktop(d *desktop, h http.Handler) error {
 			d.mu.Lock()
 			d.ctx = ctx
 			d.mu.Unlock()
+			if !d.verify {
+				go watchDesktopLock(watchCtx, func() {
+					if d.nativeLock() && watchCtx.Err() == nil {
+						runtime.WindowExecJS(ctx, "window.dispatchEvent(new Event('harness-vault-locked'))")
+					}
+				})
+			}
 			if d.verify {
 				runtime.EventsOnce(ctx, "harness:ready", func(details ...interface{}) {
 					verified.Store(true)
@@ -54,7 +63,7 @@ func launchDesktop(d *desktop, h http.Handler) error {
 			}
 			return false
 		},
-		OnShutdown: func(ctx context.Context) { d.finish() },
+		OnShutdown: func(ctx context.Context) { stopWatching(); d.finish() },
 	}
 	if d.verify {
 		opts.SingleInstanceLock = nil
