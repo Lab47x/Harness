@@ -48,7 +48,7 @@ Keep the included `extension` folder in a stable location if you plan to pair br
 
 ## Build and test from source
 
-Use Go 1.26 or later, Git and the native build tools for the target OS. macOS needs Xcode command-line tools including Swift. Windows builds use Git Bash and PowerShell. The desktop shell uses Wails v2 and the system webview. The checked-in frontend assets can be used without Node. Node 22 or later is needed to regenerate icons and run the web interface tests.
+Use Go 1.26 or later, Git and the native build tools for the target OS. macOS needs Xcode command-line tools including Swift. Windows builds use Git Bash and PowerShell. The desktop shell uses Wails v2 and the system webview. The checked-in frontend assets can be used without Node. For UI development and tests use Node 24, as in CI, or Node 22.18+ with [built-in TypeScript support](https://nodejs.org/api/typescript.html).
 
 For a source build on Ubuntu 24.04, install `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`, `pkg-config` and a C compiler.
 
@@ -58,6 +58,18 @@ go test ./...
 ```
 
 The archive appears in `dist/`. Run `Harness -verify-ui` using the packaged executable to check that the native webview reaches the composer and exits. This check creates a temporary app data directory. It does not access a microphone or sign in.
+
+### Edit the web interface
+
+The app is moving to strict TypeScript one feature at a time. Edit migrated modules in `src/web/`. Their generated counterparts in `web/` ship inside the Go binary. Other modules still live directly in `web/`. The compiler and Node types are development dependencies only.
+
+1. Run `npm ci --ignore-scripts` after checkout or a lockfile change.
+2. Edit the source and run `npm run generate`. When adding an icon, run `npm run assets` to regenerate both scripts and icons.
+3. Run `npm run typecheck` to check the Node tools and compare a fresh web compilation with the checked-in outputs. This command never rewrites them. Commit both source and generated output in the same PR.
+
+For example, [Dictation cleanup](src/web/voice-text.ts) produces `web/voice-text.js`. Run `node --test tools/voice-test.mjs` to exercise the shipped module. When migrating another file, remove its filename from the legacy list in [the generator](tools/typescript.mts), mark its generated output in `.gitattributes` and use relative `.js` imports. Keep TypeScript, fixtures and source maps outside the embedded `web/` directory.
+
+Run the full suite with the following commands.
 
 ```sh
 npm ci --ignore-scripts
