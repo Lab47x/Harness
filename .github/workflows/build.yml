@@ -55,6 +55,9 @@ jobs:
         run: |
           npm ci --ignore-scripts
           node tools/assets.mjs
+      - name: Check paired browser research in isolated Chrome
+        if: runner.os == 'Linux'
+        run: node tools/reader-test.mjs
       - name: Test
         shell: bash
         run: |

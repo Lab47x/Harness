@@ -1,5 +1,5 @@
 const el = id => document.getElementById(id)
-let previewId, tabId, studioExpiry
+let previewId, tabId, studioExpiry, readerExpiry, consentSite, consentProject
 function report(message='',error=false) {
   el('result').textContent=message
   el('result').className=error?'error':''
@@ -13,6 +13,7 @@ function resetPreview() {
 function render(peer) {
   resetPreview()
   clearTimeout(studioExpiry)
+  clearTimeout(readerExpiry)
   el('pair').hidden=!!peer.paired
   el('paired').hidden=!peer.paired
   el('project').textContent=peer.project||''
@@ -29,7 +30,19 @@ function render(peer) {
     studioExpiry=setTimeout(()=>act(async()=>render(await send('status'))),Math.max(1000,peer.studioUntil-Date.now()+300))
   }
   el('layout').hidden=!peer.local
-  el('automation').hidden=!peer.local || peer.private
+  el('automation').hidden=!peer.local || peer.private || !!peer.readerUntil
+  consentSite=peer.origin
+  consentProject=peer.project
+  el('reader').hidden=!peer.paired || peer.private || peer.automation || peer.origin==='https://studio.youtube.com'
+  el('readerGrant').hidden=!!peer.readerUntil
+  el('readerActive').hidden=!peer.readerUntil
+  el('readerConsent').checked=el('articleLinks').checked=false
+  el('articleOption').hidden=!!peer.local
+  if(peer.readerUntil) {
+    el('readerInfo').textContent=peer.remaining+' steps left until '+new Date(peer.readerUntil).toLocaleTimeString()+
+      (peer.links?' · Includes public articles.':' · This document only.')
+    readerExpiry=setTimeout(()=>act(async()=>render(await send('status'))),Math.max(1000,peer.readerUntil-Date.now()+300))
+  }
   el('allow').hidden=!!peer.automation
   el('revoke').hidden=!peer.automation
 }
@@ -73,6 +86,13 @@ el('studioGrant').onsubmit=e=>{
   act(async()=>render(await send('studio-allow',{channel,authorised:true})))
 }
 el('studioRevoke').onclick=()=>act(async()=>render(await send('studio-revoke')))
+el('readerGrant').onsubmit=e=>{
+  e.preventDefault()
+  if (!el('readerConsent').checked)return
+  act(async()=>render(await send('reader-allow',{site:consentSite,project:consentProject,
+    authorised:true,links:el('articleLinks').checked})))
+}
+el('revokeReader').onclick=()=>act(async()=>render(await send('revoke')))
 el('cancel').onclick=resetPreview
 el('share').onclick=()=>act(async()=>{
   const result=await send('share',{previewId})
