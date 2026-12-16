@@ -24,6 +24,11 @@ try{
   if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:`<!doctype html>
    <div id="toast"></div><dialog id="modal"></dialog><main></main><script type="module">
    import {creative} from '/creative.js'
+   window.runtime={EventsOn(name,fn){
+    const notify=()=>fn('film')
+    window.addEventListener(name,notify)
+    return ()=>window.removeEventListener(name,notify)
+   }}
    function composer(_,submit){
     const box=document.createElement('div')
     box.append(document.createElement('textarea'))
@@ -173,6 +178,26 @@ try{
  await current.respond()
  await saved.waitFor()
  await expectReplacement()
+
+ // A scheduled-start notification can arrive between the settings request
+ // and its response, including when the dialog is already dismissed.
+ for(const dismissed of [false,true]){
+  snapshot=finished
+  await page.reload()
+  await version.waitFor()
+  const delayed=await holdResponse(media,finished)
+  await saveSettings()
+  await delayed.started
+  if(dismissed)await page.keyboard.press('Escape')
+  snapshot=replaced
+  const notified=await holdResponse(media+'?*',replaced)
+  await page.evaluate(()=>window.dispatchEvent(new Event('harness:creative-started')))
+  await notified.started
+  await delayed.respond()
+  if(!dismissed)await saved.waitFor()
+  await notified.respond()
+  await expectReplacement()
+ }
 
  // A scheduled task can take over after the last poll but before Stop reaches Go.
  await startRender()

@@ -104,7 +104,7 @@ export function openImageSettings(state, post, saved) {
         try {
             const next = await post({ action: 'settings', imageProviders });
             if (!form.isConnected)
-                return;
+                return saved(next);
             closeModal();
             saved(next);
             toast('Image providers saved');

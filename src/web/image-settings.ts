@@ -100,7 +100,7 @@ export function openImageSettings(state: MediaState,post: MediaPost,saved: (stat
   report.textContent=''
   try{
    const next=await post({action:'settings',imageProviders})
-   if(!form.isConnected)return
+   if(!form.isConnected)return saved(next)
    closeModal()
    saved(next)
    toast('Image providers saved')
