@@ -1,8 +1,45 @@
 // Generated from src/web/transport.ts by npm run generate.
 // One session per desktop window. Keep the token out of the UI's project state.
 let session = '';
-// Migrated feature operations validate their own response. Legacy modules
-// still call api directly until their operations have typed interfaces.
+// Feature operations validate their own responses. These common decoders
+// account for Go encoding empty slices as null and omitting optional values.
+export function record(value) {
+    if (!isRecord(value))
+        throw Error('Expected a record from Harness');
+    return value;
+}
+export function isRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+export function rows(value, read) {
+    if (value == null)
+        return [];
+    if (!Array.isArray(value))
+        throw Error('Expected a list from Harness');
+    return value.map(item => read(record(item)));
+}
+export function stringValue(value) {
+    if (typeof value !== 'string')
+        throw Error('Expected text from Harness');
+    return value;
+}
+export function strings(value) {
+    if (value == null)
+        return [];
+    if (!Array.isArray(value))
+        throw Error('Expected a list of strings from Harness');
+    return value.map(stringValue);
+}
+export function flag(value) {
+    if (typeof value !== 'boolean')
+        throw Error('Expected a boolean from Harness');
+    return value;
+}
+export function numeric(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        throw Error('Expected a number from Harness');
+    return value;
+}
 export async function api(path, data, signal) {
     if (!path.startsWith('/api/'))
         throw Error('Expected a local application request');
