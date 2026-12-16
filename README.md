@@ -73,7 +73,7 @@ Run the full suite with the following commands.
 
 ```sh
 npm ci --ignore-scripts
-npm run assets
+node tools/assets.mjs
 npm test
 npm run test:studio
 npm run test:ui
