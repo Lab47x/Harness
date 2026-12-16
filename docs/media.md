@@ -6,6 +6,10 @@ In **Creative**, describe an outcome, play the preview and request changes in th
 
 Create a Creative project and choose **Add sources**. Select a folder or individual files, or enter one absolute path or HTTPS link per line. Open a source card to preview it. Use the checkboxes to limit a task to selected sources. With no selection, the planner can consider the project’s source list.
 
+Open an audio or video card and choose **Scan locally** to find likely cuts and quiet intervals in a five-minute window. Choose **Use playhead** to start at a particular point. With local [Dictation](dictation.md) set up, you can also include speech. This step uses FFmpeg and the on-device recogniser. Scene estimates use four samples per second and can miss gradual changes.
+
+Review or edit the private preview, then choose **Attach notes to next task**. Up to four notes can accompany an interactive video or brief request. The attached text goes to the project planner and may reach approved cloud models. Resulting versions may retain details from the notes. The app skips learning from this request. Changing the model settings or deselecting the file invalidates the attachment. Notes expire after 15 minutes and cannot accompany a scheduled run, a saved workflow or an automatic upload.
+
 | Mode | What you can do | Required setup |
 | --- | --- | --- |
 | Auto | Let the orchestrator choose a brief, a video plan or an image request. | An enabled [orchestrator model](models.md) and the tools required by the chosen output. |
