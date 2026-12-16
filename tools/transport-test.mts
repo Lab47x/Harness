@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {api, openSession, setBackground} from '#web/transport'
+import {providerSettings} from '#web/provider-settings'
+
+test('loading partial provider settings keeps unassigned model roles disabled', async t => {
+  const base = {
+    name: 'Local', kind: 'local', url: '', enabled: true, available: true, hasKey: false,
+    maxRequests: 0, used: 0
+  }
+  const thread = {model: 'test', effort: '', rank: 1, disabled: false, supported: null}
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    parallelism: 3, localOnly: true, history: null,
+    providers: [{...base, id: 'first', roles: {thread}}, {...base, id: 'second', roles: null}]
+  }))
+  const {providers} = await providerSettings('fixture')
+  assert.deepEqual(providers[0]?.roles.thread, {...thread, supported: []})
+  assert.equal(providers[0]?.roles.orchestrator.disabled, true)
+  assert.equal(providers[0]?.roles.reviewer.disabled, true)
+  assert.equal(providers[1]?.roles.thread.disabled, true)
+})
 
 test('only the transport holds the session used for project and settings requests', async t => {
   const calls: Array<[string, RequestInit]> = []
