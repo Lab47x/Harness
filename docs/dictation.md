@@ -6,16 +6,16 @@ Use dictation in ordinary text fields in Coding, Creative, Reviews, Skills, memo
 
 ### Set up on-device speech
 
-1. Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp#quick-start) with its `whisper-cli` command. Restart Harness after changing your executable search path.
+1. Install [whisper.cpp](https://github.com/ggml-org/whisper.cpp#quick-start) with its `whisper-cli` command. In the desktop app, open **Dictation → Set up local speech → Choose whisper-cli** to select the installed executable directly. This works even if the command is missing from PATH. Choose only a trusted program. Harness runs that program on each local recording. It pins the selected file’s SHA-256 and requires you to choose it again after updates. The checksum detects changes to the executable and does not authenticate its publisher or its libraries. **Use PATH** returns to automatic discovery. The engine choice takes effect immediately and applies to every project on this device.
 2. Open **Settings → Dictation**, select **On device** and expand **Set up local speech**. Choose **Download Base** to fetch the [multilingual Base model](https://huggingface.co/ggerganov/whisper.cpp/blob/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.bin) from Hugging Face. The download is about 148 MB. Harness checks its SHA-256 digest against the pinned revision before installing it in your app data directory. This optional network request installs only the model.
-3. For offline setup, use **Choose file** or enter the absolute path to an existing multilingual GGML `.bin` file instead. An English-only model requires English. **Check installation** checks for the command and the saved model file. **Save dictation settings** applies a manually chosen path and your other preferences.
+3. For offline setup, use **Choose file** or enter the absolute path to an existing multilingual GGML `.bin` file instead. An English-only model requires English. **Check installation** checks for the command and the model path currently entered, even before saving. **Save dictation settings** applies a manually chosen model path and your other preferences.
 4. Start dictation once and grant microphone permission to the desktop app or browser when prompted. If no input appears, check the OS microphone permissions, selected input device and whether the webview supports microphone capture.
 
 | System | Install the local command |
 | --- | --- |
 | macOS | With [Homebrew](https://formulae.brew.sh/formula/whisper.cpp), run `brew install whisper.cpp`. |
-| Windows | Extract a compatible [Windows release](https://github.com/ggml-org/whisper.cpp/releases) and keep the DLLs beside `whisper-cli.exe`. Add that directory to your user Path. |
-| Linux | Install Git, CMake and a C++ compiler. Build from source with the commands below and add the absolute `build/bin` directory to the PATH used to launch Harness. |
+| Windows | Extract a compatible [Windows release](https://github.com/ggml-org/whisper.cpp/releases) and keep the DLLs beside `whisper-cli.exe`. Choose that executable in the app. |
+| Linux | Install Git, CMake and a C++ compiler. Build from source with the commands below and select `build/bin/whisper-cli`. |
 
 ```sh
 git clone https://github.com/ggml-org/whisper.cpp.git
@@ -37,7 +37,20 @@ Use automatic detection or select one language per recording. The quick list acc
 
 **Verbatim** skips automatic filler removal and final punctuation. Explicit dictionaries and snippets still apply. Enable **Keep punctuation names literal** to preserve spoken punctuation words. **Light** removes some English fillers and adds basic punctuation. Always check identifiers, paths, numbers, negations and quoted instructions.
 
+**Contextual** uses deterministic local editing. Open **Try cleanup without recording** to test the settings before saving. The sample stays in the view and is never stored with your preferences.
+
+- “Change blue, scratch that, green” becomes “Change green.” The correction replaces the immediately preceding word. Explicit correction cues are available in English, Spanish, French, German, Arabic, Portuguese and Italian.
+- Spoken punctuation supports these languages and Hindi. Select a language for its punctuation and correction rules. With automatic detection, the cleanup step uses Arabic rules for Arabic script and English rules otherwise. The transcription engine still detects the recording’s language.
+- In a Creative task, “Around one minute twenty, fade out” becomes “Around 01:20, fade out.” English minute and second pairs are recognised after cues such as “at”, “around” or “after”. Literal mode keeps spoken times and correction cues as text.
+- The editor can reuse the casing of identifiers like `GitHub` in the preceding 4,096 characters of the focused field. That context stays in the UI. For lasting preferences, use a dictionary.
+
 Enter one preferred spelling or substitution per line, such as `type script => TypeScript`. Add snippets such as `my sign off => Thanks,\nAlex`. Project entries take precedence over personal ones with the same spoken phrase. Substitutions happen locally after transcription. Dictionaries and snippets are ordinary local settings. Keep sensitive values out of them.
+
+### Optional local editing
+
+Select an enabled local orchestrator under **Optional local editing** and save. After dictation, choose **Polish locally** to request a suggestion. It sends the inserted transcript and editing instructions to the selected local server. Each click uses a provider request. Only one server is used. If its endpoint or model changes, select it again. Check your server’s privacy settings, including forwarding or logging, before using it with sensitive material.
+
+Compare the proposed edit with the inserted text and check for changes in meaning. **Replace** applies the suggestion and keeps **Undo** and **Use original** available. **Keep current** leaves your wording intact. Changing the project, field contents or target revision prevents the suggestion being applied to a different destination.
 
 ### Cloud choice and limits
 
@@ -47,7 +60,7 @@ Local recognition pipes the audio to a short-lived `whisper-cli` process. Cloud 
 
 The app blocks dictation on private screens and in recognised secret, sign-in and payment fields. It cancels recording on focus loss, app hiding, microphone loss or a prolonged UI timer pause. Native screen-lock notification coverage is incomplete. Avoid speaking sensitive information even in ordinary text fields.
 
-The current editor uses deterministic cleanup and substitutions. It has no generative rewrite mode, automatic spoken timestamp parsing or automatic recovery of a review revision from speech. Check the current playhead or review target before sending. Run `go test -run TestVoice ./...` for synthetic audio, local-only checks, provider budgets and download integrity. Microphone quality, OS shortcut conflicts and real-model accuracy need separate device tests.
+Check the current playhead or review target before sending. Run `go test -run TestVoice ./...` for synthetic audio, local-only checks, executable pinning, provider budgets and download integrity. Run `node tools/voice-test.mjs` for text cleanup and `node tools/voice-ui-test.mjs` for synthetic dictation in Chrome. Microphone quality, native picker behaviour, OS shortcut conflicts and real-model accuracy need separate device tests.
 
 ## Original design goals
 

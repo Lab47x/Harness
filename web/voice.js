@@ -1,3 +1,5 @@
+import {cleanSpeech} from './voice-text.js'
+export {cleanSpeech}
 import {api, icon, esc, toast} from './ui.js'
 
 const endpoint='/api/voice'
@@ -33,6 +35,7 @@ function shortcut(e) {
 let bound=false,keys=defaultKeys,active,last,mic,edit,bar
 const drafts=[]
 function clearEdit(){
+  edit?.abort.abort()
   edit?.el.remove()
   edit=null
 }
@@ -104,7 +107,11 @@ export async function initVoice() {
     new MutationObserver(()=>{
       if((active||last||edit)&&privateScreen()){
         stop(true);clearEdit();last=null;mic.remove()
-      }else if(last&&!last.isConnected)mic.remove()
+      }else{
+        if(last&&!last.isConnected)mic.remove()
+        if(edit&&(!edit.field.isConnected||edit.id!==projectID()))clearEdit()
+        if(active&&active.phase!=='transcribe'&&active.id!==projectID())stop(true)
+      }
     }).observe(document.body,{childList:true,subtree:true})
   }
   resetVoice()
@@ -112,7 +119,7 @@ export async function initVoice() {
   try{const s=await settings('');keys={hold:s.config.hold,toggle:s.config.toggle}}catch{/* keyboard input remains available offline */}
 }
 function placeMic() {
-  if(!last?.isConnected||document.activeElement!==last||!canDictate(last)||active||
+  if(!last?.isConnected||document.activeElement!==last||!canDictate(last)||active||edit?.field===last||
      last.parentElement.querySelector('[data-voice]')||last.closest('form')?.querySelector('[data-voice]')){
     mic.remove()
     return
@@ -157,7 +164,8 @@ async function start(field,key) {
     field,key,id:projectID(),name:window.currentProject?.name||'Personal',label:fieldTitle(field),
     original:field.value,start:field.selectionStart,end:field.selectionEnd,
     phase:'start',frames:[],abort:new AbortController(),level:0,
-    context:field.dataset.voiceContext
+    context:field.dataset.voiceContext,
+    creative:field.id==='prompt'&&window.currentProject?.kind==='creative'
   }
   bar=strip(field)
   bar.innerHTML=`${icon('mic',16)} Preparing microphone ${button('cancel','Cancel')}`
@@ -171,7 +179,7 @@ async function start(field,key) {
     const {config,project,providers}=state
     const cloud=project.provider
     if(cloud&&!providers[cloud])throw Error('Selected provider unavailable. Check Dictation settings.')
-    if(!cloud&&(!state.installed||!state.modelReady))throw Error('Set up whisper-cli and a model in Dictation before recording.')
+    if(!cloud&&(!state.installed||!state.modelReady))throw Error('Open Dictation to choose whisper-cli and a local model.')
     if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access is unavailable in this window.')
     s.engine=cloud?'OpenAI · '+providers[cloud]:'On device'
     s.lang=config.language
@@ -251,7 +259,7 @@ async function stop(cancel=false) {
     s.frames.length=0
     const reply=await api(endpoint,{op:'transcribe',projectId:s.id,project:{provider:s.state.project.provider},language:s.lang,pcm},s.abort.signal)
     if(s!==active||privateScreen())return
-    const clean=cleanSpeech(reply.text,s.state,s.lang)
+    const clean=cleanSpeech(reply.text,s.state,s.lang,{creative:s.creative,prior:s.original.slice(Math.max(0,s.start-4096),s.start)})
     if(!unchanged(s))return keepDraft(s,clean,reply.text)
     insert(s,clean,reply.text)
   }catch(err){if(s===active)toast(err.message)}
@@ -279,16 +287,52 @@ function insert(s,clean,raw) {
     f.dispatchEvent(new Event('input',{bubbles:true}))
   }
   if(!f.hasAttribute('dir'))f.dir='auto'
-  const value=f.value
+  let value=f.value,polished=false
   const el=strip(f)
-  edit={el}
-  el.innerHTML=`${icon('check',16)} Dictation inserted ${button('undo','Undo','undo-2')}${clean!==raw?button('raw','Use original'):''}${button('dismiss','Dismiss')}`
-  el.onclick=e=>{
+  const abort=new AbortController()
+  edit={el,abort,field:f,id:s.id}
+  const editor=s.state.project.editor
+  const ready=()=>edit?.el===el&&f.isConnected&&f.value===value&&projectID()===s.id&&s.context===f.dataset.voiceContext&&canDictate(f)&&!privateScreen()
+  const controls=()=>{
+    el.innerHTML=`${icon('check',16)} Dictation inserted ${button('undo','Undo','undo-2')}${polished||clean!==raw?button('raw','Use original'):''}
+      ${!polished&&editor&&s.state.editors[editor]?button('edit','Polish locally'):''}${button('dismiss','Dismiss')}`
+  }
+  controls()
+  let suggestion
+  el.onclick=async e=>{
     const op=e.target.closest('[data-speech]')?.dataset.speech
     if(!op)return
+    if(op==='edit'&&ready()){
+      el.innerHTML=`Preparing a suggestion… ${button('dismiss','Cancel')}`
+      try{
+        const result=await api(endpoint,{op:'edit',projectId:s.id,project:{editor},text:clean},abort.signal)
+        if(!ready()){if(edit?.el===el)clearEdit();return}
+        suggestion=result.text
+        el.innerHTML=`<div style="max-width:min(48vw,520px)"><small>Check wording, names, numbers and negations before replacing.</small>
+          <div dir="auto" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:25vh;overflow:auto">${txt(suggestion)}</div></div>
+          ${button('apply','Replace','','primary')}${button('keep','Keep current')}`
+      }catch(err){
+        if(ready()){controls();toast(err.message)}
+      }
+      return
+    }
+    if(op==='keep'){controls();return}
+    if(op==='apply'&&ready()&&suggestion){
+      const replacement=before+padded(suggestion)+after
+      if(f.maxLength>=0&&replacement.length>f.maxLength)return toast('This suggestion is too long for the field.')
+      f.focus()
+      f.value=value=replacement
+      polished=true
+      const end=before.length+padded(suggestion).length
+      f.setSelectionRange(end,end)
+      f.dispatchEvent(new Event('input',{bubbles:true}))
+      controls()
+      return
+    }
+    const current=ready()
     clearEdit()
     if(op==='dismiss')return
-    if(!f.isConnected||f.value!==value||projectID()!==s.id||s.context!==f.dataset.voiceContext) {
+    if(!current) {
       if(op==='raw')keepDraft(s,raw,raw)
       else toast('The field has changed. Use its normal undo shortcut.')
       return
@@ -300,48 +344,9 @@ function insert(s,clean,raw) {
     f.setSelectionRange(op==='raw'?end:s.start,end)
     f.dispatchEvent(new Event('input',{bubbles:true}))
   }
-  f.addEventListener('input',()=>{if(edit?.el===el)clearEdit()},{once:true})
+  f.addEventListener('input',()=>{if(edit?.el===el&&f.value!==value)clearEdit()},{signal:abort.signal})
 }
 
-// Exact phrase replacement, longest match first. Apply at most once so a
-// snippet cannot invoke another snippet. Project entries override personal ones.
-function lexicon(...lists) {
-  const entries=new Map()
-  for(const list of lists)for(const line of list.split('\n')){
-    const [spoken,...values]=line.trim().split('=>')
-    const key=spoken.trim().toLowerCase()
-    if(!key)continue
-    const value=values.join('=>').trim()||spoken.trim()
-    entries.set(key,value.replaceAll('\\n','\n'))
-  }
-  return entries
-}
-const regions={
-  'en-GB':{'color':'colour','colors':'colours','favorite':'favourite','center':'centre','organize':'organise','behavior':'behaviour'},
-  'en-US':{'colour':'color','colours':'colors','favourite':'favorite','centre':'center','organise':'organize','behaviour':'behavior'}
-}
-const symbols={'comma':',','full stop':'.','question mark':'?','exclamation mark':'!','new line':'\n','open parenthesis':'(','close parenthesis':')','forward slash':'/','underscore':'_'}
-export function cleanSpeech(raw,{config:c,project:p},language) {
-  const entries=lexicon(c.dictionary,c.snippets,p.dictionary,p.snippets)
-  if(!c.literal&&language.startsWith('en')){
-    for(const [k,v] of Object.entries(symbols))if(!entries.has(k))entries.set(k,v)
-  }
-  const phrases=[...entries.keys()].sort((a,b)=>b.length-a.length)
-  const regex=phrases.length?new RegExp('(?<![\\p{L}\\p{N}_./-])('+phrases.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?![\\p{L}\\p{N}_/-])','giu'):null
-  // Keep quotes, code and paths intact, including punctuation and numbers.
-  const parts=raw.split(/("[^"]*"|“[^”]*”|`[^`]*`|\S*[\/_]\S*|\b\w+[.-]\w+\S*)/gu)
-  const text=parts.map((part,i)=>{
-    if(i%2)return part
-    if(c.cleanup==='light'){
-      part=part.replace(/(^|\s)(?:u+m+|u+h+|erm+|hmm+),?\s+/gi,'$1')
-      if(!c.literal&&regions[language])part=part.replace(/\b[a-z]+\b/g,w=>regions[language][w]||w)
-    }
-    return regex?part.replace(regex,k=>entries.get(k.toLowerCase())):part
-  }).join('')
-  if(c.cleanup!=='light')return text
-  const cleaned=text.replace(/ +([,!?;])/g,'$1').replace(/ *\n */g,'\n').trim()
-  return /\p{L}$/u.test(cleaned)&&!c.literal?cleaned+(/^ar/.test(language)?'.':/^zh|^ja/.test(language)?'。':'.'):cleaned
-}
 function dictionary(label,prefix,c) {
   return `<details><summary>${txt(label)}</summary>
     <p class="secure-note">One entry per line. Enter a preferred spelling alone or a pronunciation and its replacement separated by =&gt;. Snippets can contain \\n for line breaks.</p>
@@ -357,12 +362,12 @@ export async function renderVoice(root,project) {
   root.replaceChildren(page)
   const state=await settings(id)
   if(!page.isConnected)return
-  const {config:c,project:p,installed,providers,modelReady,localOnly}=state
+  const {config:c,project:p,installed,providers,editors,modelReady,localOnly}=state
   const setup=/Mac/.test(navigator.platform)
     ? 'On macOS, run brew install whisper.cpp with Homebrew.'
     : /Win/.test(navigator.platform)
-      ? 'On Windows, extract a Windows release from github.com/ggml-org/whisper.cpp/releases. Keep the DLLs with whisper-cli.exe and add its folder to your user Path.'
-      : 'On Linux, install git, CMake and a C++ compiler. Run the commands below, then add the absolute build/bin directory to PATH.'
+      ? 'On Windows, extract a Windows release from github.com/ggml-org/whisper.cpp/releases. Keep the DLLs with whisper-cli.exe.'
+      : 'On Linux, install Git, CMake and a C++ compiler. Build the program below. The executable is in build/bin.'
   const localDrafts=drafts.filter(d=>d.id===id)
   page.innerHTML=`<div class="secure-title"><div><h1>Dictation</h1>
     <p class="secure-note">Speak into any ordinary text field. Review each insertion before you send.</p></div>${icon('audio-lines',24)}</div>
@@ -381,15 +386,17 @@ export async function renderVoice(root,project) {
         <div data-local>
           <details ${installed&&modelReady?'':'open'}>
             <summary>Set up local speech</summary>
-            <p class="secure-note">${txt(setup)} Restart Harness after changing PATH.</p>
+            <p class="secure-note">${txt(setup)} ${state.native?'Choose a trusted executable below to run it for each local recording. Re-select it after any update.':'Set PATH and restart Harness to detect the command.'}</p>
             ${/Mac|Win/.test(navigator.platform)?'':'<pre>git clone https://github.com/ggml-org/whisper.cpp.git\ncd whisper.cpp\ncmake -B build\ncmake --build build -j --config Release</pre>'}
+            <p class="secure-note" dir="ltr" data-engine></p>
+            ${state.native?`<div class="secure-row">${button('engine','Choose whisper-cli','folder-open')}${button('path','Use PATH')}</div>`:''}
             <p class="secure-note">Download the multilingual Base model from Hugging Face or choose your own file below. Harness verifies the download before installation. The downloaded model becomes the default local model.</p>
             <div class="secure-row">${button('download','Download Base · 148 MB','download')}${button('check','Check installation','refresh-cw')}</div>
           </details>
           <label>Multilingual model path<div class="secure-row">
             <input name="model" placeholder="/path/to/ggml-base.bin" spellcheck="false" value="${txt(c.model)}">
             ${button('choose','Choose file','folder-open')}</div></label>
-          <p class="secure-note" data-install-status>${installed?'whisper-cli detected.':'Install whisper.cpp and put whisper-cli on PATH.'} ${modelReady?'Model file found.':'Choose a multilingual GGML .bin file.'} English-only models require English.</p>
+          <p class="secure-note" data-install-status role="status"></p>
         </div>
         <label data-cloud class="secure-check"><input type="checkbox" name="agree"> I approve sending audio to OpenAI for this project. Each recording uses one provider request.</label>
       </section>
@@ -401,11 +408,20 @@ export async function renderVoice(root,project) {
         </div>
         <p class="secure-note">Enter language codes separated by commas. Detection selects one language per recording. Mixed speech depends on the model. Light cleanup includes common US and UK spellings.</p>
         <div class="secure-grid">
-          <label>Cleanup<select name="cleanup">${opt('verbatim','Verbatim',c.cleanup)}${opt('light','Light punctuation and fillers',c.cleanup)}</select></label>
+          <label>Cleanup<select name="cleanup">${opt('verbatim','Verbatim',c.cleanup)}${opt('light','Light punctuation and fillers',c.cleanup)}${opt('smart','Contextual',c.cleanup)}</select></label>
           <label class="secure-check"><input type="checkbox" name="literal" ${c.literal?'checked':''}> Keep punctuation names literal</label>
         </div>
+        <p class="secure-note">Contextual cleanup recognises corrections like “blue, scratch that, green”, keeps familiar identifiers and converts spoken times in Creative. Try “around one minute twenty”.</p>
+        ${project?`<label>Optional local editing<select name="editor">${opt('','Off',p.editor)}
+          ${Object.entries(editors).map(([id,name])=>opt(id,name,p.editor)).join('')}
+          ${p.editor&&!editors[p.editor]?opt(p.editor,'Editor unavailable',p.editor):''}</select></label>
+          <p class="secure-note">Enable a local orchestrator to see it here. After dictating, choose Polish locally to send just the inserted text to that server. Each suggestion uses one request and requires your approval.</p>`:''}
         ${dictionary('Personal vocabulary and snippets','',c)}
         ${project?dictionary('Only in '+project.name,'project-',p):''}
+        <details data-no-voice><summary>Try cleanup without recording</summary>
+          <label>Sample transcript<textarea rows="2" name="sample" dir="auto">${project?.kind==='creative'?'Around one minute twenty, change blue, scratch that, green':'Um, change blue, scratch that, green'}</textarea></label>
+          <output style="display:block;white-space:pre-wrap" dir="auto" data-preview></output>
+        </details>
       </section>
       <section class="secure-box">
         <h3>Keyboard shortcuts</h3>
@@ -421,6 +437,26 @@ export async function renderVoice(root,project) {
   const form=page.querySelector('form')
   const field=name=>form.elements.namedItem(name)
   const warn=message=>{page.querySelector('[role=alert]').textContent=message}
+  const values=()=>{
+    const config={},projectSettings={provider:field('provider').value,editor:field('editor')?.value||''}
+    for(const key of Object.keys(c))config[key]=key==='literal'?field(key).checked:field(key).value
+    for(const key of ['dictionary','snippets'])projectSettings[key]=field('project-'+key)?.value||''
+    return {config,project:projectSettings}
+  }
+  const preview=()=>{
+    const prefs=values()
+    page.querySelector('[data-preview]').textContent=cleanSpeech(field('sample').value,prefs,prefs.config.language,{creative:project?.kind==='creative'})
+  }
+  form.oninput=preview
+  preview()
+  const report=info=>{
+    page.querySelector('[data-engine]').textContent=info.enginePath||'whisper-cli was not found.'
+    page.querySelector('[data-install-status]').textContent=(info.installed?'Engine detected. ':info.selectedEngine?'Engine changed or missing. Choose it again. ':'Install whisper.cpp. ')+
+      (info.modelReady?'Model file found. ':'Choose a multilingual GGML .bin file. ')+'English-only models require English.'
+    if(field('provider').value==='')page.querySelector('[data-local] details').open=!info.installed||!info.modelReady
+  }
+  report(state)
+  const check=async()=>report(await api(endpoint,{op:'check',projectId:id,config:{model:field('model').value}}))
   const change=()=>{
     const cloud=field('provider').value
     page.querySelector('[data-local]').hidden=!!cloud
@@ -452,18 +488,18 @@ export async function renderVoice(root,project) {
       try{
         const {path}=await api(endpoint,{op:'install',projectId:id})
         field('model').value=path
-        page.querySelector('[data-install-status]').textContent='Model verified and ready for local use.'
+        await check()
         toast('Local speech model installed.')
       }catch(err){warn(err.message)}
       finally{b.disabled=false;b.textContent='Download Base · 148 MB'}
-    }else if(op==='check'){
+    }else if(op==='check'||op==='engine'||op==='path'){
       try{
-        const status=await settings(id)
-        page.querySelector('[data-install-status]').textContent=(status.installed?'whisper-cli detected.':'whisper-cli is missing from PATH.')+
-          (status.modelReady?' Saved model found.':' Choose and save a model file.')
+        warn('')
+        if(op!=='check')await api(endpoint,{op,projectId:id})
+        await check()
       }catch(err){warn(err.message)}
     }else if(op==='choose'){
-      try{const file=await api('/api/pick',{file:true});if(file)field('model').value=file}
+      try{const file=await api('/api/pick',{file:true});if(file){field('model').value=file;await check()}}
       catch(err){warn(err.message)}
     }else if(op==='keys') {
       for(const [name,value] of Object.entries(defaultKeys))field(name).value=value
@@ -476,9 +512,7 @@ export async function renderVoice(root,project) {
   }
   form.onsubmit=async e=>{
     e.preventDefault()
-    const config={},projectSettings={provider:field('provider').value}
-    for(const key of Object.keys(c))config[key]=key==='literal'?field(key).checked:field(key).value
-    for(const key of ['dictionary','snippets'])projectSettings[key]=field('project-'+key)?.value||''
+    const {config,project:projectSettings}=values()
     if(config.hold===config.toggle)return warn('Shortcuts must be different.')
     if(!config.preferred.split(',').every(k=>!k.trim()||/^[a-z]{2,3}(-[A-Z]{2})?$/.test(k.trim())))return warn('Use language codes such as en-GB or ar.')
     try{
