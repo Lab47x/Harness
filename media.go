@@ -92,30 +92,31 @@ type mediaItem struct {
 	YouTubeURL      string          `json:"youtubeUrl,omitempty"`
 }
 type mediaAction struct {
-	Workflow       *creativeWorkflow `json:"workflow,omitempty"`
-	WorkflowID     string            `json:"workflowId,omitempty"`
-	ProjectID      string            `json:"projectId"`
-	Action         string            `json:"action"`
-	Prompt         string            `json:"prompt"`
-	Kind           string            `json:"kind"`
-	ParentID       string            `json:"parentId"`
-	Fresh          bool              `json:"fresh"`
-	ItemID         string            `json:"itemId"`
-	Folder         string            `json:"folder"`
-	HandoffID      string            `json:"handoffId"`
-	Destination    string            `json:"destination"`
-	Channel        string            `json:"channel"`
-	Visibility     string            `json:"visibility"`
-	ConfirmPublic  bool              `json:"confirmPublic"`
-	StudioGrant    string            `json:"studioGrant,omitempty"`
-	YouTube        *youtubeTarget    `json:"youtube,omitempty"`
-	ResultURL      string            `json:"resultUrl"`
-	Title          string            `json:"title"`
-	Description    string            `json:"description"`
-	Tags           []string          `json:"tags"`
-	SourceIDs      []string          `json:"sourceIds"`
-	Playhead       float64           `json:"playhead"`
-	ImageProviders []imageProvider   `json:"imageProviders"`
+	Workflow      *creativeWorkflow `json:"workflow,omitempty"`
+	WorkflowID    string            `json:"workflowId,omitempty"`
+	ProjectID     string            `json:"projectId"`
+	Action        string            `json:"action"`
+	Prompt        string            `json:"prompt"`
+	Kind          string            `json:"kind"`
+	ParentID      string            `json:"parentId"`
+	Fresh         bool              `json:"fresh"`
+	ItemID        string            `json:"itemId"`
+	Folder        string            `json:"folder"`
+	HandoffID     string            `json:"handoffId"`
+	Destination   string            `json:"destination"`
+	Channel       string            `json:"channel"`
+	Visibility    string            `json:"visibility"`
+	ConfirmPublic bool              `json:"confirmPublic"`
+	StudioGrant   string            `json:"studioGrant,omitempty"`
+	YouTube       *youtubeTarget    `json:"youtube,omitempty"`
+	ResultURL     string            `json:"resultUrl"`
+	Title         string            `json:"title"`
+	Description   string            `json:"description"`
+	Tags          []string          `json:"tags"`
+	SourceIDs     []string          `json:"sourceIds"`
+	Playhead      float64           `json:"playhead"`
+
+	ImageProviders []imageProvider `json:"imageProviders"`
 	scheduled      bool
 }
 
