@@ -44,7 +44,7 @@ test('local static journey and guided review playback',async t=>{
    title:'Check onboarding',head:'0123456789',seen:[],checks:[{name:'Browser journey',state:'Passed',frames:3}],
    impact:{trees:[{repo:'/client',commit:'987654321'}],matches:[{tree:0,path:'home.js',line:42,symbol:'Onboard',caller:'Home',snippet:'Onboard()'}]},
    diff:'diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-before\n+after\ndiff --git a/z.js b/z.js\n@@ -1 +1 @@\n-before\n+Onboard()'}
- const files=new Set(['/ui.js','/icons.js','/reviews.js'])
+ const files=new Set(['/ui.js','/icons.js','/reviews.js','/transport.js','/studio-grant.js'])
  await context.route('**/*',async route=>{
   const req=route.request(),u=new URL(req.url())
   if(u.origin!=='https://fixture.invalid')return route.abort()

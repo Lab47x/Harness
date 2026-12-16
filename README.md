@@ -69,7 +69,9 @@ The app is moving to strict TypeScript one feature at a time. Edit migrated modu
 
 For example, [Dictation cleanup](src/web/voice-text.ts) produces `web/voice-text.js`. Run `node --test tools/voice-test.mjs` to exercise the shipped module. When migrating another file, remove its filename from the legacy list in [the generator](tools/typescript.mts), mark its generated output in `.gitattributes` and use relative `.js` imports. Keep TypeScript, fixtures and source maps outside the embedded `web/` directory.
 
-Run the full suite with the following commands.
+The [desktop transport](src/web/transport.ts) keeps the session token private to requests. The [Studio grant decoder](src/web/studio-grant.ts) checks Project browser status. Run `npm run test:modules` for the desktop and extension tests, and `go test -run TestStudioGrantHTTPStatus .` for the matching Go handler. The Node tests use `#web/` imports to check TypeScript source types and execute the generated JavaScript.
+
+Run the main checks with the following commands.
 
 ```sh
 npm ci --ignore-scripts

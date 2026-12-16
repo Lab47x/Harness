@@ -1,4 +1,5 @@
-import {api, setSession, esc,icon,btn,ib,modal,closeModal,toast,$,$$,options,fields,foot,shortDate} from './ui.js'
+import {api,esc,icon,btn,ib,modal,closeModal,toast,$,$$,options,fields,foot,shortDate} from './ui.js'
+import {openSession,setBackground} from './transport.js'
 import {initVoice,toggleVoice,renderVoice} from './voice.js'
 import {renderVault} from './vault.js'
 import {renderReviews} from './reviews.js'
@@ -9,8 +10,8 @@ const app=$('#app'), mac=/Mac/.test(navigator.platform),mod=mac?'⌘':'Ctrl+'
 let account,projects=[],project=null,page='coding',work='coding',cleanup,selected='',draft='',prov=null
 const sections={coding:['Coding','code-xml'],creative:['Creative','clapperboard'],reviews:['Pull requests','git-pull-request'],automation:['Automations','clock-3'],skills:['Skills','blocks'],logins:['Logins','key-round'],voice:['Dictation','audio-lines'],models:['Models','cpu']}
 async function start(){
- account=await api('/api/session')
- setSession(account.session);projects=await api('/api/projects')
+ account=await openSession()
+ projects=await api('/api/projects')
  const prev=projects.find(p=>p.id===localStorage.getItem('previous'))
  project=prev||projects[0]||null
  work=project?.kind||'coding'
@@ -93,7 +94,7 @@ function settings(){
  const m=modal('Settings',`<div class="settings-list">${[['models','cpu','Models & providers'],['voice','audio-lines','Dictation'],['memory','brain','Project memory'],['edit','folder','Project settings'],['logins','key-round','Password manager']].map(([k,i,label])=>`<button class="listrow" data-set="${k}">${icon(i)}${label}${icon('chevron-right',15)}</button>`).join('')}</div>
  ${account.native?`<label class="checkrow"><input type="checkbox" id="background" ${account.background?'checked':''}> Keep schedules running when the window closes</label><p class="hint">Reopen Harness to show the window. Turn this off before closing to quit completely.</p>`:''}<p class="hint">Harness · Desktop 0.1.0-beta.2</p>`)
  for(const b of $$('[data-set]',m))b.onclick=()=>{closeModal();action(b.dataset.set)}
- if($('#background'))$('#background').onchange=async e=>{account=await api('/api/session',{action:'background',background:e.target.checked})}
+ if($('#background'))$('#background').onchange=async e=>{account=await setBackground(e.target.checked)}
 }
 async function search(history=false){
  const m=modal(history?'Task history':'Search Harness',`<input type="search" id="query" placeholder="Search projects and tasks…" autocomplete="off"><div id="hits"></div>`)

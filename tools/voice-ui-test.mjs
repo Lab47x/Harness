@@ -41,7 +41,7 @@ try {
    return route.fulfill({json:prefs})
   }
   if(pathname==='/secure.css')return route.fulfill({contentType:'text/css',body:readFileSync(new URL('../web/secure.css',import.meta.url))})
-  if(!/^\/(voice|voice-text|ui|icons)\.js$/.test(pathname))return route.abort()
+  if(!/^\/(voice|voice-text|ui|icons|transport|studio-grant)\.js$/.test(pathname))return route.abort()
   return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('../web'+pathname,import.meta.url))})
  })
  await page.addInitScript(()=>{

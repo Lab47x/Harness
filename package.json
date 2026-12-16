@@ -3,11 +3,18 @@
   "version": "0.1.0-beta.2",
   "private": true,
   "type": "module",
+  "imports": {
+    "#web/*": {
+      "types": "./src/web/*.ts",
+      "default": "./web/*.js"
+    }
+  },
   "scripts": {
     "assets": "npm run generate && node tools/assets.mjs",
     "generate": "node tools/typescript.mts --write",
     "typecheck": "tsc -p tools && node tools/typescript.mts --check",
-    "test": "npm run typecheck && go test ./... && node tools/extension-test.mjs && node tools/voice-test.mjs",
+    "test": "npm run typecheck && go test ./... && npm run test:modules",
+    "test:modules": "node --test tools/desktop-ready-test.mjs tools/extension-test.mjs tools/voice-test.mjs tools/vault-session-test.mjs tools/studio-grant-test.mts tools/transport-test.mts",
     "dev": "go run . -web 4782 -dev",
     "build": "bash build.sh",
     "test:ui": "node tools/smoke.mjs",

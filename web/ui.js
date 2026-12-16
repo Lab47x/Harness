@@ -1,19 +1,6 @@
 import icons from './icons.js'
-let session=''
-export function setSession(value){session=value}
-export async function api(path,data,signal){
- const res=await fetch(path,{method:data===undefined?'GET':'POST',headers:{'X-Harness':'1','X-Session':session,'Content-Type':'application/json'},body:JSON.stringify(data),signal})
- const text=await res.text()
- let result
- try{result=JSON.parse(text)}catch{if(res.ok)return text}
- if(!res.ok)throw Error(result?.error||text||'Request failed')
- return result
-}
-export async function activeStudioGrant(projectId){
- const s=await api('/api/browser',{projectId,action:'status'})
- if(!s.studioGrant||s.private==='true'||s.origin!=='https://studio.youtube.com'||!/^UC[A-Za-z0-9_-]{22}$/.test(s.studioChannel||'')||!(Date.parse(s.studioUntil)>Date.now()))return null
- return {id:s.studioGrant,channel:s.studioChannel,until:s.studioUntil}
-}
+export {api} from './transport.js'
+export {activeStudioGrant} from './studio-grant.js'
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
 export function icon(name,size=17){
  return '<svg aria-hidden="true" width="'+Number(size)+'" height="'+Number(size)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.72" stroke-linecap="round" stroke-linejoin="round">'+(icons[name]||icons.box)+'</svg>'
