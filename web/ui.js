@@ -9,6 +9,11 @@ export async function api(path,data,signal){
  if(!res.ok)throw Error(result?.error||text||'Request failed')
  return result
 }
+export async function activeStudioGrant(projectId){
+ const s=await api('/api/browser',{projectId,action:'status'})
+ if(!s.studioGrant||s.private==='true'||s.origin!=='https://studio.youtube.com'||!/^UC[A-Za-z0-9_-]{22}$/.test(s.studioChannel||'')||!(Date.parse(s.studioUntil)>Date.now()))return null
+ return {id:s.studioGrant,channel:s.studioChannel,until:s.studioUntil}
+}
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])
 export function icon(name,size=17){
  return '<svg aria-hidden="true" width="'+Number(size)+'" height="'+Number(size)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.72" stroke-linecap="round" stroke-linejoin="round">'+(icons[name]||icons.box)+'</svg>'

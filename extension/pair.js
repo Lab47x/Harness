@@ -1,5 +1,5 @@
 const el = id => document.getElementById(id)
-let previewId, tabId
+let previewId, tabId, studioExpiry
 function report(message='',error=false) {
   el('result').textContent=message
   el('result').className=error?'error':''
@@ -12,11 +12,22 @@ function resetPreview() {
 }
 function render(peer) {
   resetPreview()
+  clearTimeout(studioExpiry)
   el('pair').hidden=!!peer.paired
   el('paired').hidden=!peer.paired
   el('project').textContent=peer.project||''
   el('private').hidden=!peer.private
-  el('read').hidden=!!peer.private
+  el('read').hidden=!!peer.private || !!peer.studioUntil
+  el('studio').hidden=!peer.channel || !!peer.private
+  el('channel').textContent=peer.channel||''
+  el('permission').checked=false
+  el('studioGrant').hidden=!!peer.studioUntil
+  el('studioActive').hidden=!peer.studioUntil
+  if (peer.studioUntil) {
+    const end=new Date(peer.studioUntil).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})
+    el('studioExpiry').textContent=(peer.uploading?'Upload in progress. ':'')+'Access ends at '+end+' or when you leave this page.'
+    studioExpiry=setTimeout(()=>act(async()=>render(await send('status'))),Math.max(1000,peer.studioUntil-Date.now()+300))
+  }
   el('layout').hidden=!peer.local
   el('automation').hidden=!peer.local || peer.private
   el('allow').hidden=!!peer.automation
@@ -55,6 +66,13 @@ for (const mode of ['selection','page','layout']) {
 for (const action of ['allow','revoke']) {
   el(action).onclick=()=>act(async()=>render(await send(action)))
 }
+el('studioGrant').onsubmit=e=>{
+  e.preventDefault()
+  if (!el('permission').checked) return
+  const channel=el('channel').textContent
+  act(async()=>render(await send('studio-allow',{channel,authorised:true})))
+}
+el('studioRevoke').onclick=()=>act(async()=>render(await send('studio-revoke')))
 el('cancel').onclick=resetPreview
 el('share').onclick=()=>act(async()=>{
   const result=await send('share',{previewId})

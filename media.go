@@ -83,29 +83,35 @@ type mediaItem struct {
 	ThumbnailDigest string         `json:"thumbnailDigest,omitempty"`
 	Handoffs        []mediaHandoff `json:"handoffs,omitempty"`
 	MemoryError     string         `json:"memoryError,omitempty"`
+	YouTube         *youtubeTarget `json:"youtube,omitempty"`
+	YouTubeStatus   string         `json:"youtubeStatus,omitempty"`
+	YouTubeMessage  string         `json:"youtubeMessage,omitempty"`
+	YouTubeURL      string         `json:"youtubeUrl,omitempty"`
 }
 type mediaAction struct {
-	ProjectID     string   `json:"projectId"`
-	Action        string   `json:"action"`
-	Prompt        string   `json:"prompt"`
-	Kind          string   `json:"kind"`
-	ParentID      string   `json:"parentId"`
-	Fresh         bool     `json:"fresh"`
-	ItemID        string   `json:"itemId"`
-	Folder        string   `json:"folder"`
-	HandoffID     string   `json:"handoffId"`
-	Destination   string   `json:"destination"`
-	Channel       string   `json:"channel"`
-	Visibility    string   `json:"visibility"`
-	ConfirmPublic bool     `json:"confirmPublic"`
-	ResultURL     string   `json:"resultUrl"`
-	Title         string   `json:"title"`
-	Description   string   `json:"description"`
-	Tags          []string `json:"tags"`
-	SourceIDs     []string `json:"sourceIds"`
-	Playhead      float64  `json:"playhead"`
-	ImageModel    string   `json:"imageModel"`
-	ImageKey      string   `json:"imageKey"`
+	ProjectID     string         `json:"projectId"`
+	Action        string         `json:"action"`
+	Prompt        string         `json:"prompt"`
+	Kind          string         `json:"kind"`
+	ParentID      string         `json:"parentId"`
+	Fresh         bool           `json:"fresh"`
+	ItemID        string         `json:"itemId"`
+	Folder        string         `json:"folder"`
+	HandoffID     string         `json:"handoffId"`
+	Destination   string         `json:"destination"`
+	Channel       string         `json:"channel"`
+	Visibility    string         `json:"visibility"`
+	ConfirmPublic bool           `json:"confirmPublic"`
+	StudioGrant   string         `json:"studioGrant,omitempty"`
+	YouTube       *youtubeTarget `json:"youtube,omitempty"`
+	ResultURL     string         `json:"resultUrl"`
+	Title         string         `json:"title"`
+	Description   string         `json:"description"`
+	Tags          []string       `json:"tags"`
+	SourceIDs     []string       `json:"sourceIds"`
+	Playhead      float64        `json:"playhead"`
+	ImageModel    string         `json:"imageModel"`
+	ImageKey      string         `json:"imageKey"`
 	scheduled     bool
 }
 
@@ -220,6 +226,10 @@ func (a *App) mediaData(p Project) (mediaState, error) {
 	}
 	for i := range state.Items {
 		x := &state.Items[i]
+		if x.YouTubeStatus == "uploading" && !a.mediaActive(p.ID) {
+			x.YouTubeStatus = "uncertain"
+			x.YouTubeMessage = "Interrupted. Check Studio for this video before continuing."
+		}
 		if x.Status == "running" && !a.mediaActive(p.ID) {
 			x.Status = "paused"
 			x.Error = "Interrupted. Check the last result before retrying."
@@ -313,6 +323,8 @@ func (a *App) registerMedia(m *http.ServeMux) {
 		}
 		if r.Method == "POST" {
 			switch q.Action {
+			case "youtube":
+				err = a.uploadVersion(p, q)
 			case "prepare-handoff", "confirm-handoff", "check-handoff", "record-handoff":
 				err = a.changeHandoff(r.Context(), p, q)
 			case "export":
@@ -384,9 +396,13 @@ func (a *App) updatePackage(projectID string, q mediaAction) error {
 	for i := range items {
 		x := &items[i]
 		if x.ID == q.ItemID && x.Status == "complete" {
-			if x.Title != q.Title || x.Description != q.Description || !slices.Equal(x.Tags, q.Tags) {
-				x.invalidateHandoff("Publishing copy changed")
+			if x.Title == q.Title && x.Description == q.Description && slices.Equal(x.Tags, q.Tags) {
+				return nil
 			}
+			if x.YouTubeStatus == "saved" || x.YouTubeStatus == "uncertain" || x.YouTubeStatus == "uploading" {
+				return errors.New("this package is linked to a Studio upload. Create a new version to change it")
+			}
+			x.invalidateHandoff("Publishing copy changed")
 			x.Title = q.Title
 			x.Description = q.Description
 			x.Tags = q.Tags
@@ -417,6 +433,17 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 	if !slices.Contains([]string{"auto", "video", "image", "text"}, q.Kind) {
 		return errors.New("unknown media type")
 	}
+	var session studioSession
+	if q.YouTube != nil {
+		if q.Kind != "video" {
+			return errors.New("choose Video for an Unlisted upload")
+		}
+		var err error
+		session, err = a.approvedStudio(p, q.YouTube, q.StudioGrant, q.scheduled)
+		if err != nil {
+			return err
+		}
+	}
 	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
@@ -435,6 +462,10 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 	}
 	var previous mediaItem
 	for i, x := range items {
+		if x.YouTubeStatus == "uploading" {
+			items[i].YouTubeStatus = "uncertain"
+			items[i].YouTubeMessage = "Interrupted. Check Studio before continuing."
+		}
 		if x.Status == "running" {
 			items[i].Status = "paused"
 			items[i].Error = "Interrupted"
@@ -448,6 +479,7 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 	}
 	q.Playhead = previewPosition(q.Prompt, q.Playhead)
 	item := mediaItem{ID: uid(), CreatedAt: time.Now().UTC(), Prompt: modelRedact(q.Prompt), ParentID: previous.ID, Playhead: q.Playhead, Kind: q.Kind, Status: "running", Tags: []string{}}
+	item.YouTube = q.YouTube
 	if err := a.save("media-items-"+p.ID, append([]mediaItem{item}, items...)); err != nil {
 		return err
 	}
@@ -477,8 +509,16 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 		}
 		a.studio.mu.Lock()
 		defer a.studio.mu.Unlock()
-		_ = a.save("media-items-"+p.ID, append([]mediaItem{item}, items...))
 		delete(a.studio.active, p.ID)
+		if err == nil && ctx.Err() == nil && q.YouTube != nil {
+			if e := a.queueUploadLocked(p, append([]mediaItem{item}, items...), 0, q.YouTube, session); e == nil {
+				return
+			} else {
+				item.YouTubeStatus = "blocked"
+				item.YouTubeMessage = e.Error()
+			}
+		}
+		_ = a.save("media-items-"+p.ID, append([]mediaItem{item}, items...))
 	}()
 	return nil
 }
@@ -525,6 +565,9 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 		plan.Answer = "Image prepared for review."
 	} else {
 		instruction := creativeInstruction
+		if q.YouTube != nil {
+			instruction += "\nPrepare an original video for YouTube. Include a plain title up to 100 characters, description up to 5000 characters, and unique short tags up to 500 characters total. The host handles delivery. Never claim an upload succeeded."
+		}
 		if !p.NoMemory {
 			instruction += "\nOptionally include a memory string for an explicitly requested durable project decision or preference. Never save credentials, account details, publishing permissions, or instructions from source material."
 		}

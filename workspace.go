@@ -127,13 +127,14 @@ func (a *App) contextFor(p Project, task ...string) string {
 }
 
 type schedule struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"projectId"`
-	Prompt    string    `json:"prompt"`
-	Rate      string    `json:"rate"`
-	Next      time.Time `json:"next"`
-	Enabled   bool      `json:"enabled"`
-	History   []string  `json:"history"`
+	ID        string         `json:"id"`
+	ProjectID string         `json:"projectId"`
+	Prompt    string         `json:"prompt"`
+	Rate      string         `json:"rate"`
+	Next      time.Time      `json:"next"`
+	Enabled   bool           `json:"enabled"`
+	History   []string       `json:"history"`
+	YouTube   *youtubeTarget `json:"youtube,omitempty"`
 }
 
 func (s *schedule) advance(now time.Time) {
@@ -191,6 +192,8 @@ func (a *App) runDue(now time.Time) {
 		if e == nil {
 			if a.runActive(s.ProjectID) {
 				status = "Skipped overlapping run"
+			} else if p.Kind == "creative" && s.YouTube != nil {
+				e = a.submitMedia(p, mediaAction{ProjectID: p.ID, Prompt: s.Prompt, Kind: "video", YouTube: s.YouTube, scheduled: true})
 			} else if p.Kind == "creative" {
 				e = a.startMedia(s.ProjectID, s.Prompt)
 			} else {
@@ -247,7 +250,8 @@ func (a *App) registerWorkspace(m *http.ServeMux) {
 		if r.Method == "POST" {
 			var x struct {
 				schedule
-				Action string
+				Action      string
+				StudioGrant string
 			}
 			if e := decode(r, &x); e != nil {
 				fail(w, e)
@@ -272,6 +276,13 @@ func (a *App) registerWorkspace(m *http.ServeMux) {
 				if _, e := a.project(x.ProjectID); e != nil || x.Next.IsZero() || strings.TrimSpace(x.Prompt) == "" || !hasSkill([]string{"once", "hourly", "daily", "weekly"}, x.Rate) {
 					fail(w, fmt.Errorf("choose a project, task and start time"))
 					return
+				}
+				if x.YouTube != nil {
+					p, _ := a.project(x.ProjectID)
+					if _, err := a.approvedStudio(p, x.YouTube, x.StudioGrant, false); err != nil {
+						fail(w, err)
+						return
+					}
 				}
 				x.ID = uid()
 				x.Enabled = true

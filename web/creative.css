@@ -95,3 +95,21 @@
 .cr-package .cr-history{margin-top:12px;font-size:12px;overflow-wrap:anywhere}
 .cr-package .cr-history details details{padding:8px 0 5px 12px}
 .cr-package .cr-history p{white-space:pre-wrap}
+.creative .cr-head .cr-youtube{font-size:12px;padding:5px 9px}
+.creative .cr-attached,.creative .cr-studio-report,.cr-studio .cr-target{padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;line-height:1.45;overflow-wrap:anywhere;font-size:12px}
+.creative .cr-attached{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.creative .cr-attached small,.creative .cr-studio-report small{display:block;font-size:11px;user-select:text}
+.creative .cr-studio-report{margin-top:10px}
+.creative .cr-studio-report strong{display:flex;align-items:center;gap:6px}
+.creative .cr-studio-report strong svg{color:#408060}
+.creative .cr-studio-report .cr-working{justify-content:flex-start}
+.creative .cr-studio-report .cr-working button{margin-left:auto}
+.creative .cr-studio-result{display:flex;gap:6px;align-items:center;margin-top:8px}
+.creative .cr-studio-result input{font-size:11.5px;padding:6px}
+.creative .cr-studio-issue strong{color:#99511e}
+.cr-studio ol{padding-left:18px;line-height:1.55}
+.cr-studio li+li{margin-top:8px}
+.cr-studio .cr-target{display:grid;gap:3px}
+.cr-studio .cr-target code{font-size:12px;user-select:text}
+.cr-studio [data-studio-plan]{margin-top:-5px}
+@media(max-width:930px){.creative .cr-right .cr-head{padding-inline:12px;gap:5px}.creative .cr-head .cr-youtube{padding-inline:7px}}
