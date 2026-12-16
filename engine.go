@@ -152,11 +152,15 @@ func (a *App) taskTurns(projectID, focus string) []Run {
 	var turns []Run
 	if focus == "latest" {
 		turns = a.recentRuns(projectID, 1)
-	} else if r, err := a.runByID(projectID, focus); err == nil {
+	} else {
+		// Completion saves the result and retires the job under this lock.
+		// Read both together so a stale running record cannot look interrupted.
 		a.engine.mu.Lock()
-		a.markInterrupted(&r)
+		if r, err := a.runByID(projectID, focus); err == nil {
+			a.markInterrupted(&r)
+			turns = []Run{r}
+		}
 		a.engine.mu.Unlock()
-		turns = []Run{r}
 	}
 	if len(turns) == 0 {
 		return []Run{}
