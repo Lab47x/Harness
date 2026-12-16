@@ -43,7 +43,8 @@ export function workflows({projectId,state,prompt,kind,chosen,post,update,root}:
     form.onsubmit=async event=>{
      event.preventDefault()
      state=await post({action:'delete-workflow',workflowId:w.id})
-     if(living(form)){update(state);library()}
+     if(root.isConnected)update(state)
+     if(living(form))library()
     }
    }
   }
@@ -98,7 +99,8 @@ export function workflows({projectId,state,prompt,kind,chosen,post,update,root}:
    }
    await submit(f,async()=>{
     state=await post({action:'save-workflow',workflow})
-    if(living(f)){update(state);library()}
+    if(root.isConnected)update(state)
+    if(living(f))library()
    })
   }
  }
