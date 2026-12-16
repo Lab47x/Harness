@@ -84,9 +84,14 @@ export async function providers(root,{project:p,go}){
 }
 export async function automation(root,state){
  const {project,projects,showProject,reload}=state, all=await api('/api/schedules')
- root.innerHTML=`<div class="pagecol"><div class="line"><div><h1>Automations</h1><p>Schedule tasks for your local projects.</p></div>${btn('Schedule task','plus','schedule','btn primary')}</div>
- ${all.length?all.map(j=>`<article class="job"><div class="line"><span class="hint">${esc(projects.find(p=>p.id===j.projectId)?.name)} · ${esc(j.rate)}</span><span class="badge">${j.enabled?'Next · '+shortDate(j.next):'Inactive'}</span></div><h3>${esc(j.prompt)}</h3><div class="line start"><button class="btn sm" data-toggle="${j.id}">${j.enabled?'Pause':'Enable'}</button><button class="btn sm" data-delete="${j.id}">Remove</button></div>
+ const name=j=>esc(projects.find(p=>p.id===j.projectId)?.name)
+ const controls=j=>j.waitingId?
+  `<button class="btn sm primary" data-resume-upload="${j.id}">Review and resume</button><button class="btn sm" data-skip-upload="${j.id}">Skip this run</button>`:
+  j.consumed?'':`<button class="btn sm" data-toggle="${j.id}">${j.enabled?'Pause':'Enable'}</button>`
+ root.innerHTML=`<div class="pagecol"><div class="line"><div><h1>Automations</h1><p>Schedule tasks for your local projects.</p></div><span class="space"></span>${ib('Refresh schedules','refresh-cw','reload')}${btn('Schedule task','plus','schedule','btn primary')}</div>
+ ${all.length?all.map(j=>`<article class="job"><div class="line"><span class="hint">${name(j)} · ${esc(j.rate)}</span><span class="badge">${j.waitingId?'Waiting for approval · '+shortDate(j.next):j.enabled?'Next · '+shortDate(j.next):'Inactive'}</span></div><h3>${esc(j.prompt)}</h3><div class="line start">${controls(j)}<button class="btn sm" data-delete="${j.id}">Remove</button></div>
  ${j.youtube?`<p class="hint">YouTube · Unlisted · ${esc(j.youtube.channel)} · Requires an active Studio grant</p>`:''}
+ ${j.waitingId?'<p class="hint">Nothing has been uploaded for this run. Renew permission for the same channel, then resume once or skip. Missed repeats are combined.</p>':''}
  <details><summary>Run history</summary><pre>${esc(j.history?.join('\n')||'No runs yet.')}</pre></details></article>`).join(''):
  `<div class="empty">${icon('calendar-clock',32)}<h2>No scheduled tasks</h2><p>Set a time for a review, a creative brief or a recurring task.</p></div>`}
  <p class="hint">Times use this computer’s clock. Missed runs catch up once when the app resumes. Closing the window keeps schedules active only if background work is enabled in Settings.</p></div>`
@@ -132,6 +137,56 @@ export async function automation(root,state){
    }
    await api('/api/schedules',data);closeModal();reload()
   }
+ }
+ for(const button of $$('[data-resume-upload],[data-skip-upload]',root))button.onclick=()=>{
+  const skip=!!button.dataset.skipUpload
+  const job=all.find(j=>j.id===(button.dataset.skipUpload||button.dataset.resumeUpload))
+  const target=job?.youtube
+  if(!target||!job.waitingId)return
+  const m=modal(skip?'Skip pending run?':'Resume Unlisted upload?',`<form>
+    <p class="hint">${name(job)} · ${shortDate(job.next)}</p>
+    <p class="prose">${esc(job.prompt)}</p>
+    <p>YouTube · Unlisted · <code>${esc(target.channel)}</code></p>
+    ${skip?'':`<p class="hint">Made for kids · ${target.kids?'Yes':'No'}<br>Altered content disclosure · ${target.altered?'Yes':'No'}</p>
+     <p>This will render once and upload to this channel without another prompt. Check the channel and both answers first.</p>
+     <div data-grant role="status"></div>`}
+    ${job.rate==='once'?'':'<p class="hint">Other missed repeats will be skipped. Future runs keep the original schedule.</p>'}
+    ${foot(skip?'Skip this run':'Render and upload Unlisted')}</form>`)
+  const form=$('form',m),submit=$('[type=submit]',form),status=$('[data-grant]',form)
+  let grant
+  async function check(){
+   grant=null
+   submit.disabled=true
+   status.textContent='Checking Studio permission…'
+   const active=await activeStudioGrant(job.projectId)
+   if(!form.isConnected)return
+   if(active?.channel!==target.channel){
+    status.innerHTML=`<p class="hint">Pair the signed-in Studio dashboard for this project and channel, then allow Unlisted uploads in the extension.</p>${btn('Check again','refresh-cw','check-grant','btn sm')}`
+    $('button',status).onclick=check
+    return
+   }
+   grant=active.id
+   status.textContent='Permission ends '+shortDate(active.until)
+   submit.disabled=false
+  }
+  form.onsubmit=async e=>{
+   e.preventDefault()
+   if(submit.disabled||(!skip&&!grant))return
+   submit.disabled=true
+   try{
+    await api('/api/schedules',{id:job.id,waitingId:job.waitingId,action:skip?'skip-upload':'resume-upload',studioGrant:grant})
+    if(!form.isConnected)return
+    closeModal()
+    await reload()
+    toast(skip?'Pending run skipped':'Run started. Follow progress in Creative.')
+   }catch(error){
+    if(!form.isConnected)return
+    if(skip)submit.disabled=false
+    else await check()
+    toast(error.message)
+   }
+  }
+  if(!skip)return check()
  }
  for(const b of $$('[data-toggle],[data-delete]',root))b.onclick=async()=>{
   const id=b.dataset.toggle||b.dataset.delete

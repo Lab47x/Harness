@@ -70,6 +70,14 @@ This experimental feature uses your signed-in Chrome or Edge tab. No YouTube API
 4. Alternatively, choose **Automations** and explicitly enable Unlisted upload on a Creative schedule. Use consistent content declarations and only schedule work suited to automatic delivery. A grant must be active for the selected project and channel when the job runs. Reauthorise after expiry. There is no silent login or fallback to a different channel.
 5. Harness checks the sources and checksums, transfers the MP4 and JPEG to the approved tab, fills the Studio form and selects Unlisted. It checks visibility before pressing Save and requires a receipt showing both the same video ID and Unlisted visibility before recording the link. Harness cannot independently verify the server-side setting. Anyone with the link can watch an Unlisted video.
 
+**When a scheduled run needs approval.** If Studio permission is unavailable before a scheduled upload starts, Automations keeps one **Waiting for approval** entry across restarts. This holds the entire run, including research and rendering. Granting access again alone will not start a held run. Scheduled Unlisted uploads start a fresh version so unrelated edits cannot supply a parent plan. The Creative panel shows progress when the job starts.
+
+1. In the same project, pair the signed-in dashboard for the original channel and allow Unlisted uploads in the extension.
+2. Open **Automations** and refresh the list. Choose **Review and resume**. Verify the project, instructions, channel and both content declarations. If anything has changed, skip the run or remove the schedule.
+3. Choose **Render and upload Unlisted** to start once. Follow progress and the final result in Creative. **Skip this run** discards the held occurrence without starting work.
+
+Missed repeats combine into one pending run. Resuming or skipping returns a recurring schedule to its original cadence. A one-time upload ends after that choice. Once a render starts, the scheduler cannot replay that occurrence, including after a crash. If a later upload step fails or the result is uncertain, inspect the version in Creative and the channel in Studio before taking further action.
+
 **Limits.** Up to 256 MiB per MP4, 2 MiB per JPEG and about 29 minutes for uploading. Studio must support the required features, including custom thumbnails. Changes to the English UI, upload limits, extra prompts or channel switches can stop the job. Use **Stop** or disconnect to take over. If Studio may have received a file, inspect the channel before proceeding. Harness preserves the render and blocks automatic retries of that content. Stopping cannot retract a file that already reached YouTube.
 
 The adapter has been exercised against local browser fixtures only. Use the [Studio upload guide](https://support.google.com/youtube/answer/57407) to check a result. The separate manual path below remains available for public posts and other destinations.
