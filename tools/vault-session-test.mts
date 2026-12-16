@@ -38,17 +38,17 @@ test('a session lock clears forms and rejects an earlier open response', async t
   const {renderVault}: {renderVault: unknown} = await import(url.href)
   assert(typeof renderVault === 'function')
   const ready: unknown = renderVault({replaceChildren(node: {innerHTML:string}) {root.page=node}},null)
-  const page = required(root.page)
-  page.innerHTML = 'synthetic login draft'
+  const mountedPage = () => required(root.page)
+  mountedPage().innerHTML = 'synthetic login draft'
   window.dispatchEvent(new Event('harness-vault-locked'))
-  assert.equal(page.innerHTML, '')
+  assert.equal(mountedPage().innerHTML, '')
   await settle()
-  assert.match(page.innerHTML,/Unlock your vault/)
+  assert.match(mountedPage().innerHTML,/Unlock your vault/)
   pending.resolve(Response.json({open:true,exists:true,expires:Date.now()+60000,logins:[{label:'stale',site:'https://example.test'}]}))
   const dispose = await ready
   await settle()
-  assert.match(page.innerHTML,/Unlock your vault/)
-  assert.doesNotMatch(page.innerHTML,/stale/)
+  assert.match(mountedPage().innerHTML,/Unlock your vault/)
+  assert.doesNotMatch(mountedPage().innerHTML,/stale/)
   assert.equal(confirmations,2)
   assert(typeof dispose === 'function')
   dispose()
