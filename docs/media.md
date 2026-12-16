@@ -104,6 +104,12 @@ Choose a headline cover to have the planner select a frame and write a short hea
 
 **Run** creates a new version. **Schedule** allows one-time, hourly, daily and weekly runs. A template retains no delivery access. For a video you can separately attach a currently approved Unlisted Studio upload to this run or schedule. The research channel and upload destination are independent. Verify the destination and both disclosures before proceeding. A schedule requires a live grant for the same destination on each run. Remove linked schedules before deleting a template.
 
+### Revise an existing workflow result
+
+Select the version, leave **Auto** or choose the same output type, then type or dictate the change. For example, “Change the music at 1:20 and keep the opening.” Harness uses the saved research and the source selection for that version. It asks the planner to refresh the copy, cover and selected platform drafts. An edit never inherits a publishing approval or an upload receipt. Approve a new upload separately.
+
+To replace a missing clip, choose the new set of sources explicitly before sending. Older results without a saved inventory can recover pinned sources or files used in the render. Switching output type or starting a fresh task leaves the revision workflow.
+
 ## Design goals for later releases
 
 The scenarios below extend the current workflow. Independent account and visibility verification, cost estimates, selective regeneration and an integrated approval inbox remain future work.

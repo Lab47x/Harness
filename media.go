@@ -64,6 +64,7 @@ type mediaItem struct {
 	Step            string          `json:"step,omitempty"`
 	WorkflowID      string          `json:"workflowId,omitempty"`
 	WorkflowName    string          `json:"workflowName,omitempty"`
+	WorkflowSources []string        `json:"workflowSources"`
 	ID              string          `json:"id"`
 	Prompt          string          `json:"prompt"`
 	CreatedAt       time.Time       `json:"createdAt"`
@@ -236,6 +237,9 @@ func (a *App) mediaData(p Project) (mediaState, error) {
 	}
 	for i := range state.Items {
 		x := &state.Items[i]
+		if x.WorkflowID != "" && x.Status == "complete" {
+			x.WorkflowSources = x.workflowSources(state.Workflows)
+		}
 		if x.YouTubeStatus == "uploading" && !a.mediaActive(p.ID) {
 			x.YouTubeStatus = "uncertain"
 			x.YouTubeMessage = "Interrupted. Check Studio for this video before continuing."
@@ -479,12 +483,18 @@ func (a *App) submitMedia(p Project, q mediaAction) error {
 	if q.ParentID != "" && previous.ID == "" {
 		return errors.New("select a completed preview")
 	}
+	if q.revisesWorkflow(previous) {
+		q.Kind = previous.Kind
+	}
 	q.Playhead = previewPosition(q.Prompt, q.Playhead)
 	item := mediaItem{ID: uid(), CreatedAt: time.Now().UTC(), Prompt: modelRedact(q.Prompt), ParentID: previous.ID, Playhead: q.Playhead, Kind: q.Kind, Status: "running", Tags: []string{}}
 	item.YouTube = q.YouTube
 	if q.Workflow != nil {
 		item.WorkflowID = q.Workflow.ID
 		item.WorkflowName = q.Workflow.Name
+	} else if q.revisesWorkflow(previous) {
+		item.WorkflowID = previous.WorkflowID
+		item.WorkflowName = previous.WorkflowName
 	}
 	if err := a.save("media-items-"+p.ID, append([]mediaItem{item}, items...)); err != nil {
 		return err
@@ -545,10 +555,19 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 	if err != nil {
 		return err
 	}
+	outputs := q.Workflow
+	revision := q.revisesWorkflow(previous)
+	if revision {
+		outputs = previous.revisionOutputs()
+		if len(q.SourceIDs) == 0 {
+			q.SourceIDs = previous.workflowSources(state.Workflows)
+		}
+		x.inheritResearch(previous)
+	}
 	sources := map[string]mediaSource{}
 	var inventory []mediaSource
 	for _, s := range state.Sources {
-		if len(q.SourceIDs) > 0 && !slices.Contains(q.SourceIDs, s.ID) {
+		if (revision || len(q.SourceIDs) > 0) && !slices.Contains(q.SourceIDs, s.ID) {
 			continue
 		}
 		if q.Kind != "image" && (s.Kind == "video" || s.Kind == "audio") {
@@ -576,6 +595,12 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 	if err != nil {
 		return err
 	}
+	if outputs != nil {
+		x.WorkflowSources = make([]string, 0, len(inventory))
+		for _, source := range inventory {
+			x.WorkflowSources = append(x.WorkflowSources, source.ID)
+		}
+	}
 	var plan mediaPlan
 	if q.Kind == "image" {
 		plan.Kind = "image"
@@ -583,12 +608,16 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 		plan.Answer = "Image prepared for review."
 	} else {
 		instruction := creativeInstruction + extra
-		if w := q.Workflow; w != nil {
-			if err := step("Checking research sources…"); err != nil {
-				return err
-			}
-			if err := a.researchBrief(ctx, p, *w, x, inventory); err != nil {
-				return err
+		if w := outputs; w != nil {
+			if revision {
+				instruction += "\nRevise the prior version using the requested changes and saved research. Preserve unaffected edits. Refresh the title, description, tags and requested drafts and cover to match the result. The old package is reference material only. Do not infer any publishing permission."
+			} else {
+				if err := step("Checking research sources…"); err != nil {
+					return err
+				}
+				if err := a.researchBrief(ctx, p, *w, x, inventory); err != nil {
+					return err
+				}
 			}
 			if err := step("Planning the version and writing the copy…"); err != nil {
 				return err
@@ -631,7 +660,7 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 			plan.Kind = q.Kind
 		}
 	}
-	if err := prepareWorkflowPlan(q.Workflow, &plan); err != nil {
+	if err := prepareWorkflowPlan(outputs, &plan); err != nil {
 		return err
 	}
 	if len(q.SourceNotes) > 0 {
