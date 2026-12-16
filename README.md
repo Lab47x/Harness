@@ -65,11 +65,13 @@ The app is moving to strict TypeScript one feature at a time. Edit migrated modu
 
 1. Run `npm ci --ignore-scripts` after checkout or a lockfile change.
 2. Edit the source and run `npm run generate`. When adding an icon, run `npm run assets` to regenerate both scripts and icons.
-3. Run `npm run typecheck` to check the Node tools and compare a fresh web compilation with the checked-in outputs. This command never rewrites them. Commit both source and generated output in the same PR.
+3. Run `npm run typecheck` to check the Node tools and compare fresh web and extension compilations with the checked-in outputs. This command never rewrites them. Commit both source and generated output in the same PR.
 
 For example, [Dictation cleanup](src/web/voice-text.ts) produces `web/voice-text.js`. Run `node --test tools/voice-test.mjs` to exercise the shipped module. When migrating another file, remove its filename from the legacy list in [the generator](tools/typescript.mts), mark its generated output in `.gitattributes` and use relative `.js` imports. Keep TypeScript, fixtures and source maps outside the embedded `web/` directory.
 
 The [desktop transport](src/web/transport.ts) keeps the session token private to requests. The [Studio grant decoder](src/web/studio-grant.ts) checks Project browser status. Run `npm run test:modules` for the desktop and extension tests, and `go test -run TestStudioGrantHTTPStatus .` for the matching Go handler. The Node tests use `#web/` imports to check TypeScript source types and execute the generated JavaScript.
+
+Edit the [paired tab popup](src/extension/pair.ts) under `src/extension/`. The packaged `extension/pair.js` runs as a classic script. Keep Chrome types scoped to the extension and keep the worker and injected functions independent of desktop code. Run `node --test tools/extension-test.mjs` for the synthetic tab and permission checks.
 
 Run the main checks with the following commands.
 

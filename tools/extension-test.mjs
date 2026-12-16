@@ -564,3 +564,69 @@ test('Studio popup shows the paired project, requires fresh consent and resets o
   assert.equal(f.closed(),true)
   assert.equal(fields.paired.hidden,true)
 })
+
+async function openArticlePopup(sendMessage) {
+  const fields = {}
+  for (const [,id] of read('pair.html').matchAll(/\bid="([^"]+)"/g)) {
+    fields[id] = {id,hidden:true,checked:false,textContent:'',value:''}
+  }
+  vm.runInNewContext(read('pair.js'),{
+    URL,document:{getElementById:id=>fields[id],querySelectorAll:()=>[]},
+    chrome:{tabs:{query:async()=>[{id:tabId,url:article}]},runtime:{sendMessage}},
+    setTimeout:()=>1,clearTimeout:()=>{}
+  })
+  await new Promise(resolve=>setImmediate(resolve))
+  return fields
+}
+
+test('popup refuses a malformed paired tab or preview instead of offering to share it',async()=>{
+  const f = fixture(article)
+  await f.pair()
+  const status = await f.send('status')
+  const invalid = await openArticlePopup(async({kind})=>kind==='stop' ? f.send('stop') : {...status,private:'false'})
+  assert.equal(invalid.paired.hidden,true)
+  assert.equal(invalid.result.className,'error')
+  assert.equal(invalid.pair.hidden,true)
+  assert.equal(invalid.stop.hidden,false)
+  await invalid.stop.onclick()
+  assert.equal(f.closed(),true)
+  assert.equal(invalid.stop.hidden,true)
+  assert.equal(invalid.pair.hidden,false)
+
+  const fields = await openArticlePopup(async({kind})=>kind==='status' ? status : {text:'Missing preview ID'})
+  await fields.selection.onclick()
+  assert.equal(fields.preview.hidden,true)
+  assert.equal(fields.text.textContent,'')
+  assert.equal(fields.result.className,'error')
+})
+
+test('reader popup binds fresh consent to the displayed project, site and linked articles',async()=>{
+  const f = fixture(article)
+  await f.pair()
+  const sent = []
+  const fields = await openArticlePopup(({kind,id,...params})=>{
+    sent.push({kind,id,...params})
+    return f.send(kind,params)
+  })
+  assert.equal(fields.reader.hidden,false)
+  fields.articleLinks.checked=true
+  const submit = async()=>{
+    fields.readerGrant.onsubmit({preventDefault(){}})
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  await submit()
+  assert.equal(sent.length,1)
+  fields.readerConsent.checked=true
+  await submit()
+  assert.deepEqual(sent.at(-1),{
+    id:tabId,kind:'reader-allow',site:'https://news.example.test',project:'Demo',authorised:true,links:true
+  })
+  assert.equal(fields.readerActive.hidden,false)
+  assert.match(fields.readerInfo.textContent,/Includes public articles/)
+  assert.equal(fields.readerConsent.checked,false)
+  assert.equal(fields.articleLinks.checked,false)
+  await fields.revokeReader.onclick()
+  assert.equal(fields.readerActive.hidden,true)
+  await submit()
+  assert.equal(sent.at(-1).kind,'revoke')
+})

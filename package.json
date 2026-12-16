@@ -14,7 +14,7 @@
     "generate": "node tools/typescript.mts --write",
     "typecheck": "tsc -p tools && node tools/typescript.mts --check",
     "test": "npm run typecheck && go test ./... && npm run test:modules",
-    "test:modules": "node --test tools/desktop-ready-test.mjs tools/extension-test.mjs tools/voice-test.mjs tools/vault-session-test.mjs tools/studio-grant-test.mts tools/transport-test.mts",
+    "test:modules": "node --test tools/assets-test.mts tools/desktop-ready-test.mjs tools/extension-test.mjs tools/voice-test.mjs tools/vault-session-test.mjs tools/studio-grant-test.mts tools/transport-test.mts",
     "dev": "go run . -web 4782 -dev",
     "build": "bash build.sh",
     "test:ui": "node tools/smoke.mjs",
@@ -23,6 +23,7 @@
   "devDependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/newsreader": "^5.3.1",
+    "@types/chrome": "0.3.10",
     "@types/node": "22.20.8",
     "lucide": "^1.92.0",
     "playwright-core": "^1.66.0",
