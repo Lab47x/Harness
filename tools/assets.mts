@@ -1,4 +1,4 @@
-import {readFileSync, readdirSync, writeFileSync} from 'node:fs'
+import {lstatSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 
 // Required UI glyphs include names chosen dynamically by controls.
 const names = new Set([
@@ -7,7 +7,7 @@ const names = new Set([
   'bug', 'calendar-clock', 'calendar-days', 'check', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up', 'chevrons-up-down',
   'circle-alert', 'circle-check', 'circle-stop', 'circle-user-round', 'clapperboard', 'clock', 'clock-3', 'cloud', 'code-xml',
   'command', 'compass', 'copy', 'corner-down-left', 'cpu', 'download', 'earth', 'ellipsis', 'external-link',
-  'eye', 'eye-off', 'file-code', 'file-diff', 'file-image', 'file-plus', 'file-text', 'files', 'flask-conical',
+  'eye', 'eye-off', 'file-code', 'file-code-2', 'file-diff', 'file-image', 'file-plus', 'file-text', 'files', 'flask-conical',
   'folder', 'folder-code', 'folder-git-2', 'folder-kanban', 'folder-open', 'folder-plus', 'folder-search', 'folders', 'git-branch',
   'git-commit-horizontal', 'git-fork', 'git-merge', 'git-pull-request', 'globe', 'grip-vertical',
   'hammer', 'headphones', 'history', 'image', 'images', 'key-round', 'keyboard', 'layers', 'layers-2',
@@ -23,6 +23,7 @@ const names = new Set([
 // Lucide exports these names as aliases without matching module files.
 const aliases = new Map([
   ['circle-alert', 'circle-exclamation-point'],
+  ['file-code-2', 'file-code-corner'],
   ['history', 'rotate-ccw-clock'],
   ['trash-2', 'trash'],
 ])
@@ -75,6 +76,10 @@ const entries = new Map([
 ])
 const mode = process.argv[2]
 if (mode !== '--check' && mode !== '--write') throw Error('Use npm run assets or npm run typecheck')
+for (const path of entries.keys()) {
+  const current = lstatSync(path, {throwIfNoEntry: false})
+  if (current && !current.isFile()) throw Error(`Expected a regular file at ${path}`)
+}
 for (const [path, content] of entries) {
   if (mode === '--write') writeFileSync(path, content)
   else if (readFileSync(path, 'utf8') !== content) throw Error(`Run npm run assets to update ${path}`)

@@ -153,7 +153,8 @@ function ownsField({field,id}: Pick<Session,'field'|'id'>) {
   return field.isConnected&&voiceProject(field).id===id&&canDictate(field)
 }
 function canRecord(s: Session) {
-  return s.bar.isConnected&&document.hasFocus()&&!privateScreen()&&ownsField(s)
+  const dialog=document.querySelector('dialog[open]')
+  return (!dialog||dialog.contains(s.field))&&s.bar.isConnected&&document.hasFocus()&&!privateScreen()&&ownsField(s)
 }
 function clearEdit(){
   edit?.abort.abort()
@@ -201,6 +202,7 @@ export async function initVoice() {
         return
       }
       if(canDictate(e.target)){
+        if(active&&active.phase.name!=='transcribe'&&voiceProject(e.target).id!==active.id)stop(true)
         last=e.target
         if(!active)placeMic()
       }else if(!e.target.closest('[data-voice],.voice-strip'))mic?.remove()
@@ -232,9 +234,9 @@ export async function initVoice() {
       }else{
         if(last&&(!last.isConnected||!canDictate(last)))mic?.remove()
         if(edit&&!ownsField(edit))clearEdit()
-        if(active&&active.phase.name!=='transcribe'&&!ownsField(active))stop(true)
+        if(active&&active.phase.name!=='transcribe'&&!canRecord(active))stop(true)
       }
-    }).observe(document.body,{childList:true,subtree:true,attributeFilter:['data-voice-project','data-no-voice','data-sensitive']})
+    }).observe(document.body,{childList:true,subtree:true,attributeFilter:['data-voice-project','data-no-voice','data-sensitive','open']})
   }
   resetVoice()
   keys=defaultKeys
@@ -512,11 +514,16 @@ export async function renderVoice(root: HTMLElement,project: Project | null) {
       ? 'On Windows, extract a Windows release from github.com/ggml-org/whisper.cpp/releases. Keep the DLLs with whisper-cli.exe.'
       : 'On Linux, install Git, CMake and a C++ compiler. Build the program below. The executable is in build/bin.'
   const localDrafts=drafts.filter(d=>d.id===id)
+  const personalDrafts=id?drafts.filter(d=>!d.id):[]
+  const visibleDrafts=localDrafts.concat(personalDrafts)
+  const draftBox=(d: Draft,i: number)=>`<section class="secure-box"><h3>Unsent draft · ${txt(d.label)}</h3><p class="secure-note">${txt(d.project)} ${txt(d.context)}</p>
+    <textarea data-draft="${i}" dir="auto" rows="3">${txt(d.text)}</textarea>
+    <div class="secure-row">${button('original','Use original')}${button('discard','Discard draft')}</div></section>`
   page.innerHTML=`<div class="secure-title"><div><h1>Dictation</h1>
     <p class="secure-note">Speak into any ordinary text field. Review each insertion before you send.</p></div>${icon('audio-lines',24)}</div>
-    ${localDrafts.map((d,i)=>`<section class="secure-box"><h3>Unsent draft · ${txt(d.label)}</h3><p class="secure-note">${txt(d.project)} ${txt(d.context)}</p>
-      <textarea data-draft="${i}" dir="auto" rows="3">${txt(d.text)}</textarea>
-      <div class="secure-row">${button('original','Use original')}${button('discard','Discard draft')}</div></section>`).join('')}
+    ${localDrafts.map(draftBox).join('')}
+    ${personalDrafts.length?`<details data-voice-project=""><summary>Personal drafts</summary>
+      ${personalDrafts.map((d,i)=>draftBox(d,localDrafts.length+i)).join('')}</details>`:''}
     <form autocomplete="off">
       <section class="secure-box">
         <h3>Speech recognition</h3>
@@ -630,7 +637,7 @@ export async function renderVoice(root: HTMLElement,project: Project | null) {
     el.value=code
   })
   page.querySelectorAll<HTMLTextAreaElement>('[data-draft]').forEach(el=>el.oninput=()=>{
-    const draft=localDrafts[Number(el.dataset.draft)]
+    const draft=visibleDrafts[Number(el.dataset.draft)]
     if(draft)draft.text=el.value
   })
   page.onclick=async e=>{
@@ -662,7 +669,7 @@ export async function renderVoice(root: HTMLElement,project: Project | null) {
     }else if(op==='discard'||op==='original'){
       const box=e.target.closest('section'),el=box?.querySelector('textarea')
       if(!box||!el)return
-      const d=localDrafts[Number(el.dataset.draft)]
+      const d=visibleDrafts[Number(el.dataset.draft)]
       if(!d)return
       if(op==='discard'){
         const index=drafts.indexOf(d)

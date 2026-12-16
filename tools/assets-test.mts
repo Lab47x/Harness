@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {execSync} from 'node:child_process'
-import {cpSync, mkdtempSync, rmSync, statSync, symlinkSync} from 'node:fs'
+import {cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -18,5 +18,5 @@ test('npm run assets restores a missing web/icons.js', t => {
   rmSync(icons, {force: true})
 
   execSync('npm run assets', {cwd})
-  assert.ok(statSync(icons).size > 0)
+  assert.match(readFileSync(icons, 'utf8'), /"file-code-2":"<path/)
 })

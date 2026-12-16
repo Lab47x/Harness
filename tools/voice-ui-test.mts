@@ -12,6 +12,7 @@ try {
  const page=await context.newPage()
  page.setDefaultTimeout(4000)
  const errors: string[]=[],requests: unknown[]=[]
+ const personal=Promise.withResolvers<void>()
  page.on('pageerror',e=>errors.push(e.message))
  let prefs={
   config:{language:'auto',preferred:'en-GB, ar',model:'fixture.bin',hold:'Ctrl+Shift+Space',toggle:'Alt+Shift+D',cleanup:'verbatim',dictionary:'',snippets:'',literal:false},
@@ -47,6 +48,7 @@ try {
    }
    if(data.op==='transcribe'){
     assert.ok(typeof data.pcm==='string' && data.pcm.length>0)
+    if(data.projectId==='')await personal.promise
     return route.fulfill({json:{text:'Around one minute twenty, blue, scratch that, green'}})
    }
    if(data.op==='edit')return route.fulfill({json:{text:'At 01:20, choose green.'}})
@@ -149,6 +151,39 @@ try {
  await page.locator('.voice-strip').waitFor({state:'detached'})
  assert.equal(await page.evaluate(()=>window.connections),connections)
  assert.equal(requests.length,5)
+
+ // Opening a Personal dialog while the shell records must discard the audio.
+ await page.keyboard.press('Escape')
+ await page.evaluate(()=>{window.blurOnResume=false})
+ await prompt.focus()
+ await page.keyboard.press('Alt+Shift+d')
+ await page.getByText('OpenAI · Remote',{exact:true}).waitFor()
+ await page.evaluate(()=>{
+  const modal=document.querySelector('dialog')
+  if(!modal)throw Error('Missing shared dialog')
+  modal.innerHTML='<input name="query" data-voice-project="">'
+  modal.showModal()
+ })
+ await page.locator('.voice-strip').waitFor({state:'detached'})
+ assert.equal(requests.length,5)
+ await page.focus('dialog input[name=query]')
+ await page.keyboard.press('Alt+Shift+d')
+ await page.getByText('On device',{exact:true}).waitFor()
+ const transcribing=page.waitForRequest('https://voice.test/api/voice')
+ await action('stop').click()
+ assert.equal((await transcribing).postDataJSON().projectId,'')
+ await page.evaluate(()=>{document.querySelector('dialog')?.close()})
+ personal.resolve()
+ await page.getByText(/draft is in Dictation for Personal/).waitFor({state:'attached'})
+ await page.evaluate(async()=>{
+  const {renderVoice}:{renderVoice:unknown}=await import(new URL('/voice.js',location.href).href)
+  if(typeof renderVoice!=='function')throw Error('Missing Dictation')
+  await renderVoice(document.querySelector('main'),{id:'cloud',name:'Cloud'})
+ })
+ await page.getByText('Personal drafts',{exact:true}).click()
+ assert.equal(await page.locator('[data-draft]').count(),1)
+ assert.match(await page.locator('[data-draft]').inputValue(),/green/)
+ assert.equal(requests.length,6)
  assert.deepEqual(errors,[])
  console.log('Dictation preview, shortcuts, contextual edits, local suggestion, undo, revision drift and secret-field checks passed.')
 } finally {await browser.close()}

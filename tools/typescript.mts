@@ -33,8 +33,6 @@ function compile(root: string, target: BrowserTarget): Map<string, string> {
     }
     const source = `${project}/${file.slice(0, -3)}.ts`
     const path = join(target, file)
-    const current = lstatSync(path, {throwIfNoEntry: false})
-    if (current && !current.isFile()) throw Error(`Expected a regular file at ${path}`)
     const js = readFileSync(join(stage, file), 'utf8')
     // Parse without executing. The popup and importScripts workers are classic scripts.
     if (target === 'extension') new Script(js, {filename: path})
@@ -60,15 +58,18 @@ try {
   const source = readFileSync(join(emit(root, 'runner'), runner), 'utf8')
   new Script(source, {filename: runner})
   outputs.set(runner, '// Generated from src/runner/review_journey.cts by npm run generate.\n' + source)
-  const stale: string[] = []
+  const stale = new Map<string, string>()
   for (const [path, text] of outputs) {
     const current = lstatSync(path, {throwIfNoEntry: false})
     if (current && !current.isFile()) throw Error(`Expected a regular file at ${path}`)
     if (current && readFileSync(path, 'utf8') === text) continue
-    if (mode === '--write') writeFileSync(path, text)
-    else stale.push(path)
+    stale.set(path, text)
   }
-  if (stale.length) throw Error(`Run npm run generate to update ${stale.join(', ')}`)
+  if (mode === '--write') {
+    for (const [path, text] of stale) writeFileSync(path, text)
+  } else if (stale.size) {
+    throw Error(`Run npm run generate to update ${[...stale.keys()].join(', ')}`)
+  }
   console.log(`Verified ${outputs.size} TypeScript outputs for the desktop, extension and review runner.`)
 } finally {
   rmSync(root, {recursive: true, force: true})

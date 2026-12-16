@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {api, openSession, setBackground} from '#web/transport'
-import {providerSettings} from '#web/provider-settings'
+import {firstProvider, providerSettings} from '#web/provider-settings'
 import {mediaClient} from '#web/media-contract'
 
 test('Creative reads and updates require the requested project and an explicit image policy', async t => {
@@ -23,7 +23,7 @@ test('loading partial provider settings keeps unassigned model roles disabled', 
   }
   const thread = {model: 'test', effort: '', rank: 1, disabled: false, supported: null}
   t.mock.method(globalThis, 'fetch', async () => Response.json({
-    parallelism: 3, localOnly: true, history: null,
+    projectId: 'fixture', parallelism: 3, localOnly: true, history: null,
     providers: [{...base, id: 'first', roles: {thread}}, {...base, id: 'second', roles: null}]
   }))
   const {providers} = await providerSettings('fixture')
@@ -31,6 +31,21 @@ test('loading partial provider settings keeps unassigned model roles disabled', 
   assert.equal(providers[0]?.roles.orchestrator.disabled, true)
   assert.equal(providers[0]?.roles.reviewer.disabled, true)
   assert.equal(providers[1]?.roles.thread.disabled, true)
+  await assert.rejects(providerSettings('unrelated'), /Unexpected provider settings project/)
+})
+
+test('composer respects local-only mode, stable ties and the original position for rank zero', () => {
+  const provider = (kind: string, rank: number) => ({
+    kind, name: kind, enabled: true, roles: {orchestrator:{rank}, thread:{disabled:true}, reviewer:{disabled:true}}
+  })
+  const remote=provider('openai',1), unranked=provider('local',0), tied=provider('local',2)
+  const settings={providers:[remote,unranked,tied],localOnly:true}
+  assert.equal(firstProvider(settings,'orchestrator'),unranked)
+  assert.equal(firstProvider({...settings,localOnly:false},'orchestrator'),remote)
+  assert.equal(firstProvider(settings,'thread'),undefined)
+  assert.equal(firstProvider({...settings,providers:[remote]},'orchestrator'),undefined)
+  tied.roles.orchestrator.rank=1
+  assert.equal(firstProvider(settings,'orchestrator'),tied)
 })
 
 test('only the transport holds the session used for project and settings requests', async t => {
