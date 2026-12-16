@@ -13,6 +13,37 @@ import (
 	"time"
 )
 
+func TestMediaStopTargetsDisplayedItem(t *testing.T) {
+	a := &App{dir: t.TempDir(), ctx: t.Context()}
+	p := Project{ID: "creative", Kind: "creative", Name: "Studio"}
+	if err := a.save("projects", []Project{p}); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := false
+	a.studio.active = map[string]*activeMediaJob{p.ID: {itemID: "new", cancel: func() { cancelled = true }}}
+	items := []mediaItem{
+		{ID: "old", Status: "running"},
+		{ID: "new", Status: "complete", YouTubeStatus: "uploading"},
+	}
+	if err := a.save("media-items-"+p.ID, items); err != nil {
+		t.Fatal(err)
+	}
+	state, err := a.mediaData(p)
+	if err != nil || len(state.Items) != 2 || state.Items[0].Status != "paused" || state.Items[1].YouTubeStatus != "uploading" {
+		t.Fatalf("expected only the active upload to be stoppable: %+v, %v", state.Items, err)
+	}
+	mux := http.NewServeMux()
+	a.registerMedia(mux)
+	for _, id := range []string{"old", "", "new"} {
+		body := strings.NewReader(`{"projectId":"creative","action":"stop","itemId":"` + id + `"}`)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/media", body))
+		if w.Code != http.StatusOK || cancelled != (id == "new") {
+			t.Fatalf("stop %q: cancelled=%t, status=%d, response=%s", id, cancelled, w.Code, w.Body)
+		}
+	}
+}
+
 func TestMediaSourceRestrictions(t *testing.T) {
 	a := &App{dir: t.TempDir(), ctx: t.Context()}
 	folder := t.TempDir()

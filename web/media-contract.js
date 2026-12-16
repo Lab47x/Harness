@@ -77,7 +77,7 @@ function readItem(value) {
     return value;
 }
 function stateFrom(value, projectId) {
-    if (!isRecord(value) || (value.projectId !== undefined && value.projectId !== projectId)) {
+    if (!isRecord(value) || value.projectId !== projectId) {
         throw Error('Unexpected Creative project. Refresh to try again.');
     }
     const { sources, items, imageProviders = [], workflows, ffmpeg, imageReady, imageLocalOnly } = value;
@@ -87,11 +87,11 @@ function stateFrom(value, projectId) {
         (workflows != null && (!Array.isArray(workflows) || !workflows.every(workflow))) ||
         (ffmpeg !== undefined && typeof ffmpeg !== 'boolean') ||
         (imageReady !== undefined && typeof imageReady !== 'boolean') ||
-        (imageLocalOnly !== undefined && typeof imageLocalOnly !== 'boolean')) {
+        typeof imageLocalOnly !== 'boolean') {
         throw Error('Unexpected Creative response. Refresh to try again.');
     }
     return { sources, items: items.map(readItem), imageProviders, workflows: workflows ?? [],
-        ffmpeg: ffmpeg ?? false, imageReady: imageReady ?? false, imageLocalOnly: imageLocalOnly ?? false };
+        ffmpeg: ffmpeg ?? false, imageReady: imageReady ?? false, imageLocalOnly };
 }
 // Export is the sole /api/media operation that returns a path instead of state.
 export function mediaClient(projectId) {
