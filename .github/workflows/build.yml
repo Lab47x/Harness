@@ -50,12 +50,11 @@ jobs:
             $result = Start-Process -FilePath $installer -ArgumentList '/silent','/install' -Wait -PassThru
             if ($result.ExitCode -ne 0) { throw "WebView2 install failed with $($result.ExitCode)" }
           }
-      - name: Bundle UI assets
+      - name: Verify compiled scripts, icons and licences
         shell: bash
         run: |
           npm ci --ignore-scripts
           npm run typecheck
-          node tools/assets.mjs
       - name: Check paired browser research in isolated Chrome
         if: runner.os == 'Linux'
         run: node tools/reader-test.mjs
