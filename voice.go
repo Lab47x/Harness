@@ -30,6 +30,7 @@ type voiceConfig struct {
 }
 type voiceProject struct {
 	Provider   string `json:"provider"`
+	Editor     string `json:"editor"`
 	Dictionary string `json:"dictionary"`
 	Snippets   string `json:"snippets"`
 }
@@ -40,14 +41,19 @@ type voiceRequest struct {
 	Op        string       `json:"op"`
 	PCM       []byte       `json:"pcm"`
 	Language  string       `json:"language"`
+	Text      string       `json:"text"`
 }
 type voiceStatus struct {
-	Config     voiceConfig       `json:"config"`
-	Project    voiceProject      `json:"project"`
-	Installed  bool              `json:"installed"`
-	ModelReady bool              `json:"modelReady"`
-	LocalOnly  bool              `json:"localOnly"`
-	Providers  map[string]string `json:"providers"`
+	Config         voiceConfig       `json:"config"`
+	Project        voiceProject      `json:"project"`
+	Installed      bool              `json:"installed"`
+	Native         bool              `json:"native"`
+	EnginePath     string            `json:"enginePath"`
+	SelectedEngine bool              `json:"selectedEngine"`
+	Editors        map[string]string `json:"editors"`
+	ModelReady     bool              `json:"modelReady"`
+	LocalOnly      bool              `json:"localOnly"`
+	Providers      map[string]string `json:"providers"`
 }
 
 var langCode = regexp.MustCompile(`^(auto|[a-z]{2,3}(-[A-Z]{2})?)$`)
@@ -71,9 +77,12 @@ func (a *App) voiceStatus(id string) (voiceStatus, error) {
 	state := voiceStatus{
 		Config:    voiceConfig{Language: "auto", Preferred: "en-GB, en-US, ar, es, fr", Cleanup: "verbatim", Hold: "Ctrl+Shift+Space", Toggle: "Alt+Shift+D"},
 		Providers: map[string]string{},
-		Installed: whisperBinary() != "",
+		Editors:   map[string]string{},
 	}
 	if err := a.load("dictation", &state.Config); err != nil {
+		return state, err
+	}
+	if err := a.voiceRuntimeStatus(&state); err != nil {
 		return state, err
 	}
 	state.ModelReady = whisperModel(state.Config.Model)
@@ -95,6 +104,9 @@ func (a *App) voiceStatus(id string) (voiceStatus, error) {
 	}
 	state.LocalOnly = s.LocalOnly
 	for _, p := range s.Providers {
+		if editor := localVoiceEditor(p); editor != "" {
+			state.Editors[editor] = p.Name + " · " + p.Roles["orchestrator"].Model
+		}
 		if !s.LocalOnly && p.Kind == "openai" && p.Enabled && p.HasKey && (p.MaxRequests == 0 || p.Used < p.MaxRequests) {
 			state.Providers[p.ID] = p.Name
 		}
@@ -122,6 +134,29 @@ func (a *App) registerVoice(m *http.ServeMux) {
 		}
 		switch q.Op {
 		case "":
+		case "engine", "path":
+			if q.Op == "engine" {
+				err = a.chooseVoiceRuntime()
+			} else {
+				err = a.save("dictation-runtime", voiceRuntime{})
+			}
+			if err == nil {
+				err = a.voiceRuntimeStatus(&state)
+			}
+			if err != nil {
+				fail(w, err)
+				return
+			}
+		case "check":
+			state.ModelReady = whisperModel(q.Config.Model)
+		case "edit":
+			text, err := a.editVoice(r.Context(), q, state)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			jsonOut(w, map[string]string{"text": text})
+			return
 		case "install":
 			path, err := a.installVoiceModel(r.Context())
 			if err != nil {
@@ -138,6 +173,14 @@ func (a *App) registerVoice(m *http.ServeMux) {
 			}
 			if p.Provider != "" && state.Providers[p.Provider] == "" {
 				fail(w, errCloudVoice)
+				return
+			}
+			if p.Editor != "" && state.Editors[p.Editor] == "" {
+				fail(w, errVoiceEditor)
+				return
+			}
+			if c.Cleanup != "verbatim" && c.Cleanup != "light" && c.Cleanup != "smart" {
+				fail(w, errors.New("Choose a valid cleanup mode."))
 				return
 			}
 			if err = a.save("dictation", c); err == nil && q.ProjectID != "" {
@@ -222,12 +265,15 @@ func (a *App) transcribe(ctx context.Context, q voiceRequest, state voiceStatus)
 		}
 		return cloudVoice(ctx, wav, language, key)
 	}
-	if !state.Installed || !state.ModelReady {
+	if !state.Installed || state.EnginePath == "" || !state.ModelReady {
 		return "", errors.New("Set up whisper-cli and a local model in Dictation.")
 	}
 	// whisper.cpp reads a complete WAV from stdin with -f -. No temporary
 	// files, audio history or provider credentials in the child environment.
-	cmd := exec.CommandContext(ctx, whisperBinary(), "-m", state.Config.Model, "-l", language, "-nt", "-np", "-f", "-")
+	// With stdin, whisper.cpp 1.9.6 defaults the output basename to "-"
+	// and suppresses normal stdout. Supply an inert basename without
+	// enabling any output formats, so no transcript file is created.
+	cmd := exec.CommandContext(ctx, state.EnginePath, "-m", state.Config.Model, "-l", language, "-nt", "-np", "-of", os.DevNull, "-f", "-")
 	cmd.Env = []string{}
 	cmd.Stdin = bytes.NewReader(wav)
 	data, err := cmd.Output()

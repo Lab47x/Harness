@@ -1,0 +1,93 @@
+// Exact phrase replacement, longest match first. Apply at most once so a
+// snippet cannot invoke another snippet. Project entries override personal ones.
+function lexicon(...lists) {
+  const entries=new Map()
+  for(const list of lists)for(const line of list.split('\n')){
+    const [spoken,...values]=line.trim().split('=>')
+    const key=spoken.trim().toLowerCase()
+    if(!key)continue
+    const value=values.join('=>').trim()||spoken.trim()
+    entries.set(key,value.replaceAll('\\n','\n'))
+  }
+  return entries
+}
+const regions={
+  'en-GB':{'color':'colour','colors':'colours','favorite':'favourite','center':'centre','organize':'organise','behavior':'behaviour'},
+  'en-US':{'colour':'color','colours':'colors','favourite':'favorite','centre':'center','organise':'organize','behaviour':'behavior'}
+}
+const languages={
+ en:{'comma':',','full stop':'.','question mark':'?','exclamation mark':'!','new line':'\n','new paragraph':'\n\n','open parenthesis':'(','close parenthesis':')','forward slash':'/','underscore':'_','colon':':','semicolon':';'},
+ fr:{'virgule':',','point d’interrogation':'?',"point d'interrogation":'?','point d’exclamation':'!','nouvelle ligne':'\n','nouveau paragraphe':'\n\n'},
+ es:{'coma':',','punto final':'.','signo de interrogación':'?','signo de exclamación':'!','nueva línea':'\n','nuevo párrafo':'\n\n'},
+ de:{'komma':',','fragezeichen':'?','ausrufezeichen':'!','neue zeile':'\n','neuer absatz':'\n\n'},
+ ar:{'فاصلة':'،','نقطة':'.','علامة استفهام':'؟','علامة تعجب':'!','سطر جديد':'\n','فقرة جديدة':'\n\n'},
+ pt:{'vírgula':',','ponto final':'.','ponto de interrogação':'?','ponto de exclamação':'!','nova linha':'\n'},
+ it:{'virgola':',','punto interrogativo':'?','punto esclamativo':'!','nuova riga':'\n'},
+ hi:{'अल्पविराम':',','पूर्ण विराम':'।','प्रश्न चिह्न':'?','नई पंक्ति':'\n'}
+}
+const numNames='zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
+const numbers=new Map(numNames.map((name,i)=>[name,i]))
+for(const [i,tens] of ['twenty','thirty','forty','fifty'].entries()){
+  for(let n=0;n<10;n++)numbers.set(tens+(n?' '+numNames[n]:''),20+i*10+n)
+}
+const numPattern=String.raw`(?:\d{1,2}|`+[...numbers.keys()].sort((a,b)=>b.length-a.length).map(v=>v.replace(' ','[ -]')).join('|')+')'
+const position=new RegExp(String.raw`\b(at|around|from|near|after|timestamp|playhead)\s+(${numPattern})\s+minutes?\s+(?:and\s+)?(${numPattern})(?:\s+seconds?)?\b(?![ -]\w+\s+seconds?\b)`,'gi')
+const number=s=>/^\d+$/.test(s)?Number(s):numbers.get(s.toLowerCase().replace('-',' '))
+function timecodes(s){
+  return s.replace(position,(phrase,anchor,m,s)=>{
+    const seconds=number(s)
+    if(seconds>59)return phrase
+    return anchor+' '+[number(m),seconds].map(n=>String(n).padStart(2,'0')).join(':')
+  })
+}
+const corrections={
+ en:'scratch that|i mean',es:'quise decir|mejor dicho',fr:'je veux dire|plutôt',de:'ich meine',ar:'أقصد|بل أقصد',pt:'quero dizer',it:'volevo dire'
+}
+const negations=new Set('no not never without nor neither non pas rien jamais kein nicht ohne nie لا لم لن ليس ما nunca sem não sin jamás nessuno'.split(' '))
+function selfCorrect(s,lang){
+  const phrase=corrections[lang]
+  if(!phrase)return s
+  // Only replace the immediately preceding word on an explicit cue.
+  const re=new RegExp(String.raw`(?<![\p{L}\p{M}\p{N}'’-])([\p{L}\p{M}]+)[,،–—-]?\s+(?:${phrase})[,،–—-]?\s+([\p{L}\p{M}]+)(?![\p{L}\p{M}\p{N}'’-])`,'giu')
+  return s.replace(re,(all,old,next)=>negations.has(old.toLowerCase())||negations.has(next.toLowerCase())?all:next)
+}
+function rememberIdentifiers(entries,prior){
+  // Match exact casing from the same field without sending its text to a model.
+  for(const [word] of prior.slice(-4096).matchAll(/\b[A-Za-z][A-Za-z0-9]{2,48}\b/g)){
+    if(!/[a-z][A-Z]|^[A-Z]{2,}/.test(word))continue
+    if(!entries.has(word.toLowerCase()))entries.set(word.toLowerCase(),word)
+  }
+}
+const protectedText=/("[^"\n]*"|“[^”\n]*”|«[^»\n]*»|‘[^’\n]*’|(?<!\p{L})'[^'\n]*'(?!\p{L})|`[^`]*`|(?<!\S)\S*[\\/_@]\S*|\b\w+\.\w+\S*)/gu
+export function cleanSpeech(raw,{config:c,project:p},language,{creative=false,prior=''}={}) {
+  const smart=c.cleanup==='smart'
+  const lang=language==='auto'?(/\p{Script=Arabic}/u.test(raw)?'ar':'en'):language.split('-')[0]
+  const entries=lexicon(c.dictionary,c.snippets,p.dictionary,p.snippets)
+  if(smart)rememberIdentifiers(entries,prior)
+  if(!c.literal&&(smart||language.startsWith('en'))){
+    for(const [k,v] of Object.entries(languages[lang]||{}))if(!entries.has(k))entries.set(k,v)
+  }
+  const phrases=[...entries.keys()].sort((a,b)=>b.length-a.length)
+  const regex=phrases.length?new RegExp('(?<![\\p{L}\\p{M}\\p{N}_./-])('+phrases.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?![\\p{L}\\p{M}\\p{N}_/-])','giu'):null
+  const text=raw.split(protectedText).map((part,i)=>{
+    if(i%2)return part
+    if(smart&&!c.literal){
+      if(creative)part=timecodes(part)
+      part=selfCorrect(part,lang)
+    }
+    if(c.cleanup!=='verbatim'){
+      if(lang==='en')part=part.replace(/(^|\s)(?:u+m+|u+h+|erm+|hmm+),?\s+/gi,'$1')
+      if(!c.literal&&regions[language])part=part.replace(/(?<!-)\b[a-z]+\b(?!-)/g,w=>entries.has(w)?w:regions[language][w]||w)
+    }
+    if(regex)part=part.replace(regex,k=>entries.get(k.toLowerCase())??k)
+    if(c.cleanup==='verbatim')return part
+    part=part.replace(/ +([.,!?:;،؟])/g,'$1').replace(/ *\n */g,'\n')
+    if(smart&&!c.literal)part=part.replace(/ *([/_]) */g,'$1').replace(/\( +/g,'(').replace(/ +\)/g,')')
+    return part
+  }).join('')
+  if(c.cleanup==='verbatim')return text
+  const cleaned=text.trim()
+  if(!cleaned)return raw
+  if(c.literal||!/\p{L}$/u.test(cleaned)||/(?:(?<!\S)\S*[\\/_@]\S*|\b\w+[.-]\w+)$/.test(cleaned))return cleaned
+  return cleaned+(['zh','ja'].includes(lang)?'。':lang==='hi'?'।':'.')
+}

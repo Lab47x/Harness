@@ -62,11 +62,13 @@ jobs:
           go mod verify
           go vet ./...
           node tools/extension-test.mjs
+          node tools/voice-test.mjs
           go test ./...
       - name: Test Studio and desktop UI in isolated Chrome
         if: runner.os == 'Linux'
         run: |
           node tools/studio-test.mjs
+          node tools/voice-ui-test.mjs
           node tools/smoke.mjs
       - name: Package desktop app
         id: package
