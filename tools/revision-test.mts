@@ -11,7 +11,8 @@ try{
  const page=await context.newPage(),errors: string[]=[],requests: unknown[]=[]
  const sources=['one','two','three'].map(id=>({id,name:id,kind:'link',url:'https://example.org/'+id}))
  const item={workflowId:'weekly',workflowName:'Weekly film',research:'Earlier brief',status:'complete',kind:'video',title:'Original',createdAt:new Date().toISOString(),youtube:{channel:'private-account'},youtubeStatus:'saved',plan:{coverText:'Original',drafts:{instagram:'Post'}}}
- const state={projectId:'film',imageLocalOnly:false,ffmpeg:true,imageProviders:[],sources,items:[
+ const workflows=[{id:'weekly',name:'Weekly film',kind:'video',prompt:'Weekly film'}]
+ const state={projectId:'film',imageLocalOnly:false,ffmpeg:true,imageProviders:[],sources,workflows,items:[
   {...item,id:'latest',workflowSources:['one','two']},
   {...item,id:'earlier',workflowSources:['three']},
   {...item,id:'stale',workflowSources:['three','missing']}
@@ -179,24 +180,33 @@ try{
  await saved.waitFor()
  await expectReplacement()
 
- // A scheduled-start notification can arrive between the settings request
- // and its response, including when the dialog is already dismissed.
- for(const dismissed of [false,true]){
+ // The job notification can arrive during a save, including when the
+ // user has already dismissed the corresponding dialog.
+ for(const action of ['settings','dismiss-settings','save-workflow','delete-workflow']){
   snapshot=finished
   await page.reload()
   await version.waitFor()
   const delayed=await holdResponse(media,finished)
-  await saveSettings()
+  if(action.endsWith('workflow')){
+   await page.click('[data-do=cr-workflows]')
+   if(action==='save-workflow'){
+    await page.click('[data-do=new-workflow]')
+    await page.fill('dialog [name=name]','Draft')
+    await page.fill('dialog [name=prompt]','Assemble the footage')
+   }else await page.click('[data-do=delete-template]')
+   await page.click('dialog [type=submit]')
+  }else await saveSettings()
   await delayed.started
-  if(dismissed)await page.keyboard.press('Escape')
+  if(action!=='settings')await page.keyboard.press('Escape')
   snapshot=replaced
   const notified=await holdResponse(media+'?*',replaced)
   await page.evaluate(()=>window.dispatchEvent(new Event('harness:creative-started')))
   await notified.started
   await delayed.respond()
-  if(!dismissed)await saved.waitFor()
+  if(action==='settings')await saved.waitFor()
   await notified.respond()
   await expectReplacement()
+  assert.equal(await page.locator('dialog[open]').count(),0)
  }
 
  // A scheduled task can take over after the last poll but before Stop reaches Go.
