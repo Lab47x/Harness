@@ -270,7 +270,10 @@ func (a *App) transcribe(ctx context.Context, q voiceRequest, state voiceStatus)
 	}
 	// whisper.cpp reads a complete WAV from stdin with -f -. No temporary
 	// files, audio history or provider credentials in the child environment.
-	cmd := exec.CommandContext(ctx, state.EnginePath, "-m", state.Config.Model, "-l", language, "-nt", "-np", "-f", "-")
+	// With stdin, whisper.cpp 1.9.6 defaults the output basename to "-"
+	// and suppresses normal stdout. Supply an inert basename without
+	// enabling any output formats, so no transcript file is created.
+	cmd := exec.CommandContext(ctx, state.EnginePath, "-m", state.Config.Model, "-l", language, "-nt", "-np", "-of", os.DevNull, "-f", "-")
 	cmd.Env = []string{}
 	cmd.Stdin = bytes.NewReader(wav)
 	data, err := cmd.Output()
