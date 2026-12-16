@@ -12,7 +12,7 @@ if (mode !== '--write' && mode !== '--check') throw Error('Use npm run generate 
 const legacy = {
   web: new Set([
     'app.js', 'creative.js', 'image-settings.js', 'reviews.js', 'social.js', 'source-analysis.js',
-    'tools.js', 'ui.js', 'vault.js', 'voice.js', 'workflows.js'
+    'voice.js', 'workflows.js'
   ]),
   extension: new Set(['bridge.js', 'page.js', 'reader.js', 'studio.js'])
 }
