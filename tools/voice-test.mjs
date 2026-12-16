@@ -37,3 +37,14 @@ test('project vocabulary wins and snippets never recursively expand',()=>{
  assert.equal(clean('project id','en',{}, {dictionary:'project id => first'}, {dictionary:'project id => second',snippets:'second => third'}),'second.')
  assert.equal(clean('Team new paragraph sign off','en',{}, {snippets:'sign off => Thanks,\\nAlex'}),'Team\n\nThanks,\nAlex.')
 })
+test('light cleanup honours regional spelling and explicit vocabulary without contextual edits',()=>{
+ const config={cleanup:'light',dictionary:'color => Color'}
+ assert.equal(clean('Um, color comma center at one minute twenty','en-GB',{creative:true},config),'Color, centre at one minute twenty.')
+ assert.equal(clean('organise the centre','en-US',{},config),'organize the center.')
+})
+test('automatic Arabic punctuation and language-specific sentence endings',()=>{
+ assert.equal(clean('مرحبا فاصلة كيف حالك علامة استفهام','auto'),'مرحبا، كيف حالك؟')
+ assert.equal(clean('नमस्ते भारत','hi'),'नमस्ते भारत।')
+ assert.equal(clean('こんにちは','ja'),'こんにちは。')
+ assert.equal(clean('Hallo comma wereld','nl'),'Hallo comma wereld.')
+})
