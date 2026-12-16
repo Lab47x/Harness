@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {promisify} from 'node:util'
 import test from 'node:test'
+import {record, stringField} from './fixture-data.mts'
 import {chromium} from 'playwright-core'
 
 test('local static journey and guided review playback',async t=>{
@@ -22,7 +23,12 @@ test('local static journey and guided review playback',async t=>{
    .replace(/launch\(\s*\{\s*headless:\s*true\s*\}\s*\)/,"launch({channel:'chrome',headless:true})")
  assert.ok(runner.includes(JSON.stringify(modulePath)) && runner.includes("channel:'chrome'"))
  const journey={page:'index.html',steps:['click #next','expect Welcome'],record:true}
- const run=async extra=>JSON.parse((await promisify(execFile)(process.execPath,['-e',runner,JSON.stringify({...journey,...extra})],{cwd,timeout:20000,maxBuffer:2300000})).stdout)
+ const run=async(extra: Partial<typeof journey>)=>{
+  const {stdout}=await promisify(execFile)(process.execPath,['-e',runner,JSON.stringify({...journey,...extra})],{cwd,timeout:20000,maxBuffer:2300000})
+  const evidence=record(JSON.parse(stdout))
+  assert(Array.isArray(evidence.frames))
+  return {...evidence,passed:evidence.passed,completed:evidence.completed,frames:evidence.frames.map(stringField)}
+ }
  const evidence=await run({})
  assert.equal(evidence.passed,true)
  assert.equal(evidence.completed,2)
@@ -41,8 +47,9 @@ test('local static journey and guided review playback',async t=>{
  const context=await browser.newContext({serviceWorkers:'block'})
  const project={id:'demo',name:'Client',kind:'coding',repos:['/app']}
  const rules={required:['Classification'],block:['P1'],journey,tests:[]}
+ const seen: string[]=[]
  const review={id:'review',project:project.id,repo:'/app',version:'version',state:'Ready',rules,
-   title:'Check onboarding',head:'0123456789',seen:[],checks:[{name:'Browser journey',state:'Passed',frames:3}],
+   title:'Check onboarding',head:'0123456789',seen,checks:[{name:'Browser journey',state:'Passed',frames:3}],
    impact:{trees:[{repo:'/client',commit:'987654321'}],matches:[{tree:0,path:'home.js',line:42,symbol:'Onboard',caller:'Home',snippet:'Onboard()'}]},
    diff:'diff --git a/a.js b/a.js\n@@ -1 +1 @@\n-before\n+after\ndiff --git a/z.js b/z.js\n@@ -1 +1 @@\n-before\n+Onboard()'}
  const files=new Set(['/ui.js','/icons.js','/reviews.js','/transport.js','/studio-grant.js'])
@@ -53,19 +60,24 @@ test('local static journey and guided review playback',async t=>{
   if(files.has(u.pathname))return route.fulfill({contentType:'text/javascript',body:await readFile(new URL('../web'+u.pathname,import.meta.url),'utf8')})
   if(u.pathname!=='/api/reviews')return route.abort()
   if(req.method()==='GET')return route.fulfill({json:u.searchParams.get('id')?review:{items:[review],policies:{'/app':rules},grants:{}}})
-  const data=req.postDataJSON()
+  const data=record(req.postDataJSON())
   if(data.version!==review.version)return route.abort()
   if(data.action==='replay')return route.fulfill({json:evidence})
-  if(data.action==='viewed'){review.seen.push(data.value);return route.fulfill({json:true})}
+  if(data.action==='viewed'){review.seen.push(stringField(data.value));return route.fulfill({json:true})}
   return route.abort()
  })
  const page=await context.newPage()
  page.setDefaultTimeout(4000)
- const errors=[]
+ const errors: string[]=[]
  page.on('pageerror',e=>errors.push(e.message))
  await page.goto('https://fixture.invalid/')
- await page.evaluate(async p=>{const ui=await import('/reviews.js');await ui.renderReviews(document.querySelector('main'),p,[p])},project)
- const click=name=>page.getByRole('button',{name,exact:true}).first().click()
+ await page.evaluate(async p=>{
+  const url=new URL('/reviews.js',location.href)
+  const {renderReviews}: {renderReviews: unknown}=await import(url.href)
+  if(typeof renderReviews!=='function')throw Error('Missing review view')
+  await renderReviews(document.querySelector('main'),p,[p])
+ },project)
+ const click=(name: string)=>page.getByRole('button',{name,exact:true}).first().click()
  await page.locator('[data-rv=detail]').click()
  await click('Replay 3 steps')
  await click('Next')

@@ -2,12 +2,15 @@
 // No model or account is required.
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
+import {record, required} from './fixture-data.mts'
 import {chromium} from 'playwright-core'
+
+declare global { interface Window { submit(): Promise<void> } }
 
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try{
  const context=await browser.newContext({serviceWorkers:'block'})
- const page=await context.newPage(),errors=[],requests=[],scans=[]
+ const page=await context.newPage(),errors: string[]=[],requests: unknown[]=[],scans: unknown[]=[]
  const state={sources:[{id:'voice',name:'interview.ogg',kind:'audio',url:'/sample'}],items:[]}
  page.on('pageerror',e=>errors.push(e.message))
  page.setDefaultTimeout(4000)
@@ -41,11 +44,11 @@ try{
  await preview.click()
  await scan.click()
  await page.locator('#modal textarea').waitFor()
- assert.equal(scans[0].speech,false)
+ assert.equal(record(scans[0]).speech,false)
  assert.equal(requests.length,0)
  await page.locator('#modal [data-close]').first().click()
  await page.evaluate(()=>window.submit())
- assert.equal(requests.at(-1).sourceNotes,undefined)
+ assert.equal(record(requests.at(-1)).sourceNotes,undefined)
  await preview.click()
  await page.locator('#modal [type=checkbox]').check()
  await page.locator('#modal [type=number]').fill('87')
@@ -55,16 +58,18 @@ try{
  await attach.click()
  assert.equal(requests.length,1)
  await page.evaluate(()=>window.submit())
- assert.deepEqual(requests.at(-1).sourceIds,['voice'])
- assert.equal(requests.at(-1).sourceNotes[0].text,'approved revision')
+ assert.deepEqual(record(requests.at(-1)).sourceIds,['voice'])
+ const notes=record(requests.at(-1)).sourceNotes
+ assert(Array.isArray(notes))
+ assert.equal(record(required(notes[0])).text,'approved revision')
  await page.evaluate(()=>window.submit())
- assert.equal(requests.at(-1).sourceNotes,undefined)
+ assert.equal(record(requests.at(-1)).sourceNotes,undefined)
  await preview.click()
  await scan.click()
  await attach.click()
  await page.locator('[data-pick]').click()
  await page.evaluate(()=>window.submit())
- assert.equal(requests.at(-1).sourceNotes,undefined)
+ assert.equal(record(requests.at(-1)).sourceNotes,undefined)
  assert.deepEqual(errors,[])
  console.log('Source preview, explicit attachment, one-shot sharing and deselection passed')
 }finally{await browser.close()}

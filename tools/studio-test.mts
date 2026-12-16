@@ -1,4 +1,4 @@
-// node tools/studio-test.mjs requires local Chrome (or HARNESS_TEST_BROWSER).
+// node tools/studio-test.mts requires local Chrome (or HARNESS_TEST_BROWSER).
 // Every request from this disposable context is intercepted. Studio is a
 // synthetic HTML fixture at the expected origin, never the live service.
 import assert from 'node:assert/strict'
@@ -7,14 +7,31 @@ import {readFileSync} from 'node:fs'
 import {chromium} from 'playwright-core'
 import test from 'node:test'
 
-const script=readFileSync(new URL('../extension/studio.js',import.meta.url),'utf8')
+import {runInNewContext} from 'node:vm'
+import {record, stringField} from './fixture-data.mts'
+
+declare global {
+  interface Window {
+    mode: string
+    log: {
+      save: number
+      publish: number
+      upload?: number
+      visibility?: string
+      closed?: boolean
+    }
+  }
+}
+
+const source=readFileSync(new URL('../extension/studio.js',import.meta.url),'utf8')
+const script=stringField(runInNewContext(source+'\nstudioStep.toString()'))
 const channel='UC'+'a'.repeat(22),job='local-fixture'
 const url='https://studio.youtube.com/channel/'+channel
 const uploadUrl=url+'/videos/upload?d=ud'
 const draftUrl=uploadUrl+'&udvid=ABCDEFGHIJK'
 const video=Buffer.from('synthetic media, no external files')
 const thumbnail=Buffer.from('synthetic image')
-const hash=buf=>createHash('sha256').update(buf).digest('hex')
+const hash=(buf: Buffer)=>createHash('sha256').update(buf).digest('hex')
 const meta={
   title:'A short walk',description:'Footage from the ridge.',tags:['hike','walk'],visibility:'Unlisted',
   kids:false,altered:true,videoBytes:video.length,thumbnailBytes:thumbnail.length,
@@ -132,20 +149,20 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
     return route.abort()
   })
   const page=await context.newPage(),cdp=await context.newCDPSession(page)
-  const errors=[]
+  const errors: string[]=[]
   page.on('pageerror',err=>errors.push(err.message))
   async function setup(mode='normal'){
     await page.goto(url)
     await page.evaluate(m=>window.mode=m,mode)
     const tree=await cdp.send('Page.getFrameTree')
     const {executionContextId}=await cdp.send('Page.createIsolatedWorld',{frameId:tree.frameTree.frame.id,worldName:'fixture'})
-    const call=async(op,payload=meta,who=channel,until=Date.now()+120000)=>{
+    const call=async(op: string,payload: Record<string,unknown>=meta,who=channel,until=Date.now()+120000)=>{
       const r=await cdp.send('Runtime.callFunctionOn',{
         executionContextId,functionDeclaration:script,
         arguments:[who,job,op,payload,until].map(value=>({value})),awaitPromise:true,returnByValue:true
       })
       assert(!r.exceptionDetails,JSON.stringify(r.exceptionDetails))
-      return r.result.value
+      return record(r.result.value)
     }
     const begin=async()=>{
       assert.equal(page.url(),url)
@@ -157,7 +174,7 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
     }
     const transfer=async(buf=video)=>{
       await begin()
-      for(const [kind,file] of [['video',buf],['thumbnail',thumbnail]]) {
+      for(const [kind,file] of [['video',buf],['thumbnail',thumbnail]] as const) {
         for(let offset=0;offset<file.length;offset+=8){
           const data=file.subarray(offset,offset+8).toString('base64')
           assert.equal((await call('chunk',{kind,data,offset})).state,'ok')
@@ -197,7 +214,7 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
     ['changed channel',draftUrl.replace(channel,'UC'+'b'.repeat(22))],
     ['unexpected query',draftUrl+'&unexpected=1'],
     ['mismatched udvid',draftUrl.replace('ABCDEFGHIJK','ZZZZZZZZZZZ')]
-  ]){
+  ] as const){
     await t.test('Studio uploader blocks '+change+' before Save',async()=>{
       const {transfer,call}=await setup('upload-route')
       assert.equal((await transfer()).state,'ok')
@@ -221,16 +238,16 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
   })
   await t.test('a matching URL alone or a hidden drawer does not prove the active channel',async()=>{
     const {call}=await setup()
-    await page.evaluate(()=>document.querySelector('ytcp-navigation-drawer').hidden=true)
+    await page.locator('ytcp-navigation-drawer').evaluate(el=>el.setAttribute('hidden',''))
     assert.equal((await call('probe')).state,'blocked')
-    await page.evaluate(()=>document.querySelector('ytcp-navigation-drawer').remove())
+    await page.locator('ytcp-navigation-drawer').evaluate(el=>el.remove())
     assert.equal((await call('probe')).state,'blocked')
     assert.equal((await call('start')).state,'blocked')
   })
   await t.test('changing the account since approval blocks start without disclosing either label',async()=>{
     const {call}=await setup()
     assert.deepEqual(await call('probe'),{state:'ok'})
-    await page.evaluate(()=>document.querySelector('#avatar-btn').setAttribute('aria-label','Google Account: Replacement'))
+    await page.locator('#avatar-btn').evaluate(el=>el.setAttribute('aria-label','Google Account: Replacement'))
     const result=await call('start')
     assert.equal(result.state,'blocked')
     assert.doesNotMatch(JSON.stringify(result),/Fixture operator|Replacement/)
@@ -238,12 +255,12 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
   })
   await t.test('a visible channel ID suffices when Studio has no account label',async()=>{
     const {finish}=await setup()
-    await page.evaluate(()=>document.querySelector('ytcp-header').remove())
+    await page.locator('ytcp-header').evaluate(el=>el.remove())
     assert.deepEqual(await finish(),{state:'saved',videoId:'ABCDEFGHIJK'})
   })
   await t.test('changed file hash prevents upload',async()=>{
     const {transfer}=await setup()
-    const bad=Buffer.from(video);bad[0]^=1
+    const bad=Buffer.from(video);bad.writeUInt8(bad.readUInt8(0)^1,0)
     assert.equal((await transfer(bad)).state,'blocked')
     assert.equal(await page.evaluate(()=>window.log.upload),undefined)
   })
@@ -279,12 +296,10 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
       await transfer()
       for(let i=0;i<24 && !await page.locator('#done-button').count();i++)await call('advance')
       assert.equal(await page.locator('#done-button').count(),1)
-      await page.evaluate(reason=>{
-        const drawer=document.querySelector('ytcp-navigation-drawer')
-        if(reason==='missing drawer')drawer.remove()
-        if(reason==='conflicting drawer')drawer.querySelector('a').setAttribute('channel-id','UC'+'b'.repeat(22))
-        if(reason==='different account')document.querySelector('#avatar-btn').setAttribute('aria-label','Google Account: Replacement')
-      },change)
+      const drawer=page.locator('ytcp-navigation-drawer')
+      if(change==='missing drawer')await drawer.evaluate(el=>el.remove())
+      if(change==='conflicting drawer')await drawer.locator('a').evaluate(el=>el.setAttribute('channel-id','UC'+'b'.repeat(22)))
+      if(change==='different account')await page.locator('#avatar-btn').evaluate(el=>el.setAttribute('aria-label','Google Account: Replacement'))
       assert.equal((await call('advance')).state,'blocked')
       assert.equal(await page.evaluate(()=>window.log.save),0)
     })
@@ -295,7 +310,7 @@ test('Studio UI adapter in an isolated Chrome execution world',async t=>{
     for(let i=0;i<24 && !await page.locator('#done-button').count();i++)await call('advance')
     assert.equal((await call('advance')).state,'working')
     assert.equal((await call('advance')).state,'working')
-    await page.evaluate(()=>document.querySelector('[name=PUBLIC]').setAttribute('aria-checked','true'))
+    await page.locator('[name=PUBLIC]').evaluate(el=>el.setAttribute('aria-checked','true'))
     assert.equal((await call('advance')).state,'blocked')
     assert.equal(await page.evaluate(()=>window.log.save),0)
   })
