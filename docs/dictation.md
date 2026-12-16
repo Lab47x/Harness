@@ -54,7 +54,9 @@ Compare the proposed edit with the inserted text and check for changes in meanin
 
 ### Cloud choice and limits
 
-Cloud speech is optional. Enable an OpenAI connection with a saved key in the active project's provider settings. In **Dictation**, select the connection, approve sending audio and save. Each recording uses one provider request. Local-only projects block this option. An unavailable provider, exhausted request limit or connection failure stops transcription. Harness never chooses a different speech provider automatically.
+Cloud speech is optional. Enable an OpenAI connection with a saved key in the project's provider settings. In **Dictation**, select the connection, approve sending audio and save. Each recording uses one provider request. Local-only projects block this option. An unavailable provider, exhausted request limit or connection failure stops transcription. Harness never chooses a different speech provider automatically.
+
+Reviews and schedules use the speech settings of the project selected in that view. Changing the project while recording discards the audio. Global search, the All projects inbox and new project forms use on-device speech only.
 
 Local recognition pipes the audio to a short-lived `whisper-cli` process. Cloud recognition sends audio to the selected OpenAI transcription service. Harness keeps no audio history. Cancelling cannot retract data already transmitted. Dictation does not automatically submit a task, grant permission or post a comment.
 

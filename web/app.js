@@ -1,7 +1,7 @@
 // Generated from src/web/app.ts by npm run generate.
 import { api, esc, icon, btn, ib, modal, closeModal, toast, required as $, $ as find, $$, problem, control, fields, foot, shortDate } from './ui.js';
 import { openSession, setBackground, record, rows, strings, stringValue, flag } from './transport.js';
-import { providerSettings } from './provider-settings.js';
+import { firstProvider, providerSettings } from './provider-settings.js';
 import { initVoice, toggleVoice, renderVoice } from './voice.js';
 import { renderVault } from './vault.js';
 import { renderReviews } from './reviews.js';
@@ -134,6 +134,8 @@ function showProject(kind = work, old = null, next = kind) {
  <label class="checkrow"><input type="checkbox" name="learn" ${old?.noMemory ? '' : 'checked'}> Remember project decisions across tasks</label>
  ${foot(old ? 'Save project' : 'Create project')}</form>`, 510);
     const f = $('form', m), name = control(f, 'name'), locations = control(f, 'paths');
+    f.dataset.voiceProject = old?.id ?? '';
+    f.dataset.voiceProjectName = old?.name ?? '';
     name.required = true;
     name.focus();
     for (const pick of $$('[data-do^=pick]', m))
@@ -186,6 +188,8 @@ function settings() {
 async function search(history = false) {
     const m = modal(history ? 'Task history' : 'Search Harness', `<input type="search" id="query" placeholder="Search projects and tasks…" autocomplete="off"><div id="hits"></div>`);
     const input = $('#query', m), list = $('#hits', m);
+    if (!history || !project)
+        input.dataset.voiceProject = '';
     input.focus();
     const hits = [];
     for (const p of history && project ? [project] : projects) {
@@ -212,7 +216,7 @@ async function search(history = false) {
     draw();
 }
 function roleSummary(role) {
-    const p = prov?.providers.filter(p => p.enabled && !p.roles?.[role]?.disabled).sort((a, b) => (a.roles[role].rank || 999) - (b.roles[role].rank || 999))[0];
+    const p = firstProvider(prov, role);
     return p ? esc((p.roles[role].model || p.name) + (p.roles[role].effort ? ' · ' + p.roles[role].effort : '')) : role === 'thread' ? 'Threads' : 'Orchestrator';
 }
 function composer(label, onSend) {
@@ -237,7 +241,7 @@ function composer(label, onSend) {
             return showProject();
         if (!t.value.trim())
             return t.focus();
-        if (c.dataset.directImage !== 'true' && !prov?.providers.some(x => x.enabled && !x.roles?.orchestrator?.disabled)) {
+        if (c.dataset.directImage !== 'true' && !firstProvider(prov, 'orchestrator')) {
             toast('Choose an orchestrator model to run this task.');
             return go('models', true);
         }

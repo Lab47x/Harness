@@ -29,12 +29,15 @@ function voiceStatus(value) {
     };
 }
 const endpoint = '/api/voice';
-const projectID = () => window.currentProject?.id || '';
 async function settings(id, change) {
     const value = change
         ? await api(endpoint, { ...change, projectId: id })
         : await api(`${endpoint}?projectId=${encodeURIComponent(id)}`);
-    return voiceStatus(value);
+    const state = voiceStatus(value);
+    if (!id && (!state.localOnly || state.project.provider || state.providers.size || state.project.editor)) {
+        throw Error('Personal dictation requires on-device speech.');
+    }
+    return state;
 }
 async function requestText(projectId, request, signal) {
     const reply = record(await api(endpoint, { ...request, projectId }, signal));
@@ -48,6 +51,16 @@ const button = (action, label, glyph = '', style = '') => `<button type="button"
 const sensitive = '[data-sensitive], [data-no-voice], [inert], form:has(input[type="password"])';
 const sensitiveName = /(pass(word|phrase|code)?|secret|token|api[-_ ]?key|private[-_ ]?key|cc-|card|cvc|cvv|payment|one.time|otp|pin.code|recovery|sign.in|log.in|authenticat|import)/i;
 const privateScreen = () => document.hidden || !!document.querySelector('[data-sensitive],input[type="password"]:not([hidden])');
+// Reviews and schedules can select another project without changing the shell.
+// An explicitly empty scope uses only the on-device Personal settings.
+const personal = { id: '', name: 'Personal' };
+function voiceProject(field) {
+    const scope = field.closest('[data-voice-project]');
+    if (!scope)
+        return window.currentProject ?? personal;
+    const id = scope.dataset.voiceProject;
+    return id ? { id, name: scope.dataset.voiceProjectName || id } : personal;
+}
 function canDictate(el) {
     if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement))
         return false;
@@ -83,6 +96,12 @@ let last = null;
 let active = null;
 let edit = null;
 const drafts = [];
+function ownsField({ field, id }) {
+    return field.isConnected && voiceProject(field).id === id && canDictate(field);
+}
+function canRecord(s) {
+    return s.bar.isConnected && document.hasFocus() && !privateScreen() && ownsField(s);
+}
 function clearEdit() {
     edit?.abort.abort();
     edit?.el.remove();
@@ -173,7 +192,7 @@ export async function initVoice() {
             clearEdit();
             mic?.remove();
         } });
-        window.addEventListener('blur', () => { if (active?.phase.name === 'record')
+        window.addEventListener('blur', () => { if (active && active.phase.name !== 'transcribe')
             stop(true); });
         window.addEventListener('resize', placeMic);
         document.addEventListener('scroll', placeMic, true);
@@ -185,14 +204,14 @@ export async function initVoice() {
                 mic?.remove();
             }
             else {
-                if (last && !last.isConnected)
+                if (last && (!last.isConnected || !canDictate(last)))
                     mic?.remove();
-                if (edit && (!edit.field.isConnected || edit.id !== projectID()))
+                if (edit && !ownsField(edit))
                     clearEdit();
-                if (active && active.phase.name !== 'transcribe' && active.id !== projectID())
+                if (active && active.phase.name !== 'transcribe' && !ownsField(active))
                     stop(true);
             }
-        }).observe(document.body, { childList: true, subtree: true });
+        }).observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-voice-project', 'data-no-voice', 'data-sensitive'] });
     }
     resetVoice();
     keys = defaultKeys;
@@ -263,11 +282,12 @@ function closeAudio(s) {
 async function start(field, key) {
     if (active || privateScreen() || field.selectionStart === null || field.selectionEnd === null)
         return;
+    const owner = voiceProject(field);
     mic?.remove();
     clearEdit();
     const bar = strip(field);
     const s = {
-        field, key, id: projectID(), name: window.currentProject?.name || 'Personal', label: fieldTitle(field),
+        field, key, id: owner.id, name: owner.name, label: fieldTitle(field),
         original: field.value, start: field.selectionStart, end: field.selectionEnd,
         bar, phase: { name: 'start' }, frames: [], abort: new AbortController(), level: 0,
         context: field.dataset.voiceContext,
@@ -286,9 +306,11 @@ async function start(field, key) {
         const state = await settings(s.id);
         if (active !== s)
             return;
+        if (!canRecord(s))
+            return stop(true);
         const { config, project, providers } = state;
         const cloud = project.provider;
-        if (cloud && !providers.get(cloud))
+        if (cloud && (state.localOnly || !providers.get(cloud)))
             throw Error('Selected provider unavailable. Check Dictation settings.');
         if (!cloud && (!state.installed || !state.modelReady))
             throw Error('Open Dictation to choose whisper-cli and a local model.');
@@ -302,7 +324,7 @@ async function start(field, key) {
         const language = required('select', bar);
         language.onchange = () => field.focus({ preventScroll: true });
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (active !== s || privateScreen() || !document.hasFocus()) {
+        if (active !== s || !canRecord(s)) {
             stream.getTracks().forEach(t => t.stop());
             if (active === s)
                 stop(true);
@@ -321,6 +343,8 @@ async function start(field, key) {
         await audio.resume();
         if (active !== s)
             return;
+        if (!canRecord(s))
+            return stop(true);
         const source = audio.createMediaStreamSource(stream);
         const node = s.node = audio.createScriptProcessor(4096, 1, 1);
         node.onaudioprocess = e => {
@@ -336,7 +360,7 @@ async function start(field, key) {
         s.phase = { name: 'record', audio, state, engine, language };
         const then = performance.now();
         s.interval = setInterval(() => {
-            if (!bar.isConnected || privateScreen()) {
+            if (!canRecord(s)) {
                 stop(true);
                 return;
             }
@@ -388,7 +412,7 @@ async function stop(cancel = false) {
     const { bar } = s;
     if (!cancel && s.phase.name === 'transcribe')
         return;
-    if (cancel || s.phase.name === 'start' || privateScreen()) {
+    if (cancel || s.phase.name === 'start' || !canRecord(s)) {
         active = null;
         s.abort.abort();
         closeAudio(s);
@@ -425,7 +449,7 @@ async function stop(cancel = false) {
 }
 function unchanged(s) {
     const f = s.field;
-    return f.isConnected && f === document.activeElement && projectID() === s.id && canDictate(f) &&
+    return ownsField(s) && f === document.activeElement &&
         f.value === s.original && f.selectionStart === s.start && f.selectionEnd === s.end && f.dataset.voiceContext === s.context;
 }
 function keepDraft(s, text, raw) {
@@ -452,7 +476,7 @@ function insert(s, state, clean, raw) {
     const abort = new AbortController();
     edit = { el, abort, field: f, id: s.id };
     const editor = state.project.editor;
-    const ready = () => edit?.el === el && f.isConnected && f.value === value && projectID() === s.id && s.context === f.dataset.voiceContext && canDictate(f) && !privateScreen();
+    const ready = () => edit?.el === el && ownsField(s) && f.value === value && s.context === f.dataset.voiceContext && !privateScreen();
     const controls = () => {
         el.innerHTML = `${icon('check', 16)} Dictation inserted ${button('undo', 'Undo', 'undo-2')}${polished || clean !== raw ? button('raw', 'Use original') : ''}
       ${!polished && editor && state.editors.get(editor) ? button('edit', 'Polish locally') : ''}${button('dismiss', 'Dismiss')}`;
@@ -538,6 +562,8 @@ export async function renderVoice(root, project) {
     const id = project?.id || '';
     const page = document.createElement('div');
     page.className = 'secure-page';
+    page.dataset.voiceProject = id;
+    page.dataset.voiceProjectName = project?.name ?? '';
     root.replaceChildren(page);
     const state = await settings(id);
     if (!page.isConnected)

@@ -1,6 +1,6 @@
 import {api,esc,icon,btn,ib,modal,closeModal,toast,required as $,$ as find,$$,problem,control,fields,foot,shortDate} from './ui.js'
 import {openSession,setBackground,record,rows,strings,stringValue,flag,type DesktopSettings} from './transport.js'
-import {providerSettings} from './provider-settings.js'
+import {firstProvider,providerSettings} from './provider-settings.js'
 import type {Project,ProjectDraft,Screen,Workspace,Composer} from './project.js'
 import {initVoice,toggleVoice,renderVoice} from './voice.js'
 import {renderVault} from './vault.js'
@@ -111,6 +111,8 @@ function showProject(kind:Project['kind']=work,old:Project|null=null,next:Screen
  <label class="checkrow"><input type="checkbox" name="learn" ${old?.noMemory?'':'checked'}> Remember project decisions across tasks</label>
  ${foot(old?'Save project':'Create project')}</form>`,510)
  const f=$<HTMLFormElement>('form',m),name=control(f,'name'),locations=control<HTMLTextAreaElement>(f,'paths')
+ f.dataset.voiceProject=old?.id??''
+ f.dataset.voiceProjectName=old?.name??''
  name.required=true;name.focus()
  for(const pick of $$('[data-do^=pick]',m))pick.onclick=async()=>{
   const path=await api('/api/pick',{file:pick.dataset.do==='pick-file'});if(!path)return
@@ -139,7 +141,9 @@ function settings(){
 }
 async function search(history=false){
  const m=modal(history?'Task history':'Search Harness',`<input type="search" id="query" placeholder="Search projects and tasks…" autocomplete="off"><div id="hits"></div>`)
- const input=$<HTMLInputElement>('#query',m),list=$('#hits',m);input.focus()
+ const input=$<HTMLInputElement>('#query',m),list=$('#hits',m)
+ if(!history||!project)input.dataset.voiceProject=''
+ input.focus()
  const hits:{p:Project;text:string;id?:string}[]=[]
  for(const p of history&&project?[project]:projects){
   if(!history)hits.push({p,text:p.name})
@@ -156,7 +160,7 @@ async function search(history=false){
  };input.oninput=draw;draw()
 }
 function roleSummary(role:'orchestrator'|'thread'){
- const p=prov?.providers.filter(p=>p.enabled&&!p.roles?.[role]?.disabled).sort((a,b)=>(a.roles[role].rank||999)-(b.roles[role].rank||999))[0]
+ const p=firstProvider(prov,role)
  return p?esc((p.roles[role].model||p.name)+(p.roles[role].effort?' · '+p.roles[role].effort:'')):role==='thread'?'Threads':'Orchestrator'
 }
 function composer(label:string,onSend:Send){
@@ -175,7 +179,7 @@ function composer(label:string,onSend:Send){
   draft=t.value
   if(!project)return showProject()
   if(!t.value.trim())return t.focus()
-  if(c.dataset.directImage!=='true'&&!prov?.providers.some(x=>x.enabled&&!x.roles?.orchestrator?.disabled)){toast('Choose an orchestrator model to run this task.');return go('models',true)}
+  if(c.dataset.directImage!=='true'&&!firstProvider(prov,'orchestrator')){toast('Choose an orchestrator model to run this task.');return go('models',true)}
   send.disabled=true
   try{await onSend(t.value.trim());draft='';t.value=''}catch(err){toast(problem(err)||'Could not send task')}finally{send.disabled=false}
  }

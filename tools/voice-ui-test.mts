@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {record} from './fixture-data.mts'
 import {chromium} from 'playwright-core'
 
-declare global { interface Window { micStarts: number } }
+declare global { interface Window { micStarts: number; blurOnResume?: boolean; connections: number } }
 
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try {
@@ -20,7 +20,7 @@ try {
  }
  const project={kind:'creative',id:'c',name:'Demo'}
  await context.route('**/*',async route=>{
-  const request=route.request(),{pathname,origin}=new URL(request.url())
+  const request=route.request(),{pathname,origin,searchParams}=new URL(request.url())
   if(origin!=='https://voice.test')throw Error('external request')
   if(pathname==='/')return route.fulfill({contentType:'text/html',body:`
    <!doctype html><link rel="stylesheet" href="/secure.css">
@@ -32,9 +32,16 @@ try {
    await initVoice()
    await renderVoice(document.querySelector("main"),window.currentProject)
    </script>`})
+  if(pathname==='/api/reviews')return route.fulfill({json:{items:[],policies:{},grants:{}}})
   if(pathname==='/api/voice'){
    const data=record(request.postDataJSON()||{})
-   if(data.op){requests.push(data);assert.equal(data.projectId,'c')}
+   if(data.op)requests.push(data)
+   if(!data.op&&searchParams.get('projectId')==='cloud')return route.fulfill({json:{
+    ...prefs,localOnly:false,project:{...prefs.project,provider:'remote'},providers:{remote:'Remote'}
+   }})
+   if(!data.op&&!searchParams.get('projectId'))return route.fulfill({json:{
+    ...prefs,project:{...prefs.project,editor:''},editors:{}
+   }})
    if(data.op==='save') {
     Object.assign(prefs, {config:record(data.config),project:record(data.project)})
    }
@@ -46,20 +53,21 @@ try {
    return route.fulfill({json:prefs})
   }
   if(pathname==='/secure.css')return route.fulfill({contentType:'text/css',body:readFileSync(new URL('../web/secure.css',import.meta.url))})
-  if(!/^\/(voice|voice-text|ui|icons|transport|studio-grant)\.js$/.test(pathname))return route.abort()
+  if(!/^\/(reviews|voice|voice-text|ui|icons|transport|studio-grant)\.js$/.test(pathname))return route.abort()
   return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('../web'+pathname,import.meta.url))})
  })
  await page.addInitScript(()=>{
   const track={stop(){}}
+  window.connections=0
   Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{
    window.micStarts=(window.micStarts||0)+1
    return {getTracks:()=>[track],getAudioTracks:()=>[track]}
   }}})
   class FixtureAudioContext {
    sampleRate=16000
-   async resume(){}
+   async resume(){if(window.blurOnResume)window.dispatchEvent(new Event('blur'))}
    async close(){}
-   createMediaStreamSource(){return {connect(){}}}
+   createMediaStreamSource(){window.connections++;return {connect(){}}}
    createScriptProcessor(){
     return {
      onaudioprocess(_event: {inputBuffer: {getChannelData(): Float32Array}}) { throw Error('Missing audio handler') },
@@ -105,6 +113,42 @@ try {
  await page.keyboard.press('Alt+Shift+d')
  assert.equal(await page.evaluate(()=>window.micStarts),2)
  assert.deepEqual(requests.map(x=>record(x).op),['save','transcribe','edit','transcribe'])
+ assert.ok(requests.every(x=>record(x).projectId==='c'))
+ // The review picker is independent of the project in the surrounding shell.
+ await page.evaluate(async()=>{
+  const {renderReviews}:{renderReviews:unknown}=await import(new URL('/reviews.js',location.href).href)
+  const main=document.querySelector('main')
+  if(!main||typeof renderReviews!=='function')throw Error('Missing project fixture')
+  const shell={id:'cloud',name:'Cloud',kind:'coding',repos:['/fixture']}
+  Object.assign(window,{currentProject:shell})
+  await renderReviews(main,shell,[shell,{...shell,id:'private',name:'Private'}])
+ })
+ await page.selectOption('select[name=project]','private')
+ await page.click('.rv[data-voice-project=private] [data-rv=start]')
+ const field=page.locator('dialog input[name=base]')
+ await field.focus()
+ await page.keyboard.press('Alt+Shift+d')
+ await page.getByText('On device',{exact:true}).waitFor()
+ await action('stop').click()
+ await action('undo').waitFor()
+ assert.equal(record(requests.at(-1)).projectId,'private')
+ assert.equal(record(record(requests.at(-1)).project).provider,'')
+ await action('undo').click()
+ await field.focus()
+ await page.keyboard.press('Alt+Shift+d')
+ await action('stop').waitFor()
+ await field.evaluate(node=>node.closest('form')?.setAttribute('data-voice-project','cloud'))
+ await action('stop').waitFor({state:'detached'})
+ assert.equal(requests.length,5)
+ // Losing focus while audio activation is pending must never connect a source.
+ await page.evaluate(()=>{window.blurOnResume=true})
+ const connections=await page.evaluate(()=>window.connections)
+ await field.focus()
+ await page.keyboard.press('Alt+Shift+d')
+ await page.waitForFunction(()=>window.micStarts===5)
+ await page.locator('.voice-strip').waitFor({state:'detached'})
+ assert.equal(await page.evaluate(()=>window.connections),connections)
+ assert.equal(requests.length,5)
  assert.deepEqual(errors,[])
  console.log('Dictation preview, shortcuts, contextual edits, local suggestion, undo, revision drift and secret-field checks passed.')
 } finally {await browser.close()}

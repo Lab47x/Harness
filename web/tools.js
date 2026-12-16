@@ -164,10 +164,14 @@ export async function automation(root, state) {
         let grant = null;
         const refresh = async () => {
             const id = select.value;
+            const owner = projects.find(p => p.id === id);
+            form.dataset.voiceProject = owner?.id ?? '';
+            form.dataset.voiceProjectName = owner?.name ?? '';
+            form.toggleAttribute('data-no-voice', !owner);
             grant = null;
             box.hidden = true;
             box.replaceChildren();
-            if (!projects.some(p => p.id === id && p.kind === 'creative'))
+            if (owner?.kind !== 'creative')
                 return;
             const status = await activeStudioGrant(id);
             if (!box.isConnected || select.value !== id)

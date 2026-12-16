@@ -28,6 +28,21 @@ function decodeProvider(p: Record<string,unknown>): Provider {
 }
 export async function providerSettings(projectId: string){
  const data=record(await api(`/api/providers?projectId=${encodeURIComponent(projectId)}`))
+ if(data.projectId!==projectId)throw Error('Unexpected provider settings project. Refresh to try again.')
  return {projectId,parallelism:numeric(data.parallelism),localOnly:flag(data.localOnly),
   providers:rows(data.providers,decodeProvider),history:strings(data.history)}
+}
+
+// Match reserveProvider in provider.go, including its stable tie break and
+// the original position of unranked providers before filtering.
+export function firstProvider(settings: {providers:Provider[],localOnly:boolean}|null, role:Role){
+ if(!settings)return
+ let best:Provider|undefined,rank=Infinity
+ for(const [index,p] of settings.providers.entries()){
+  const choice=p.roles[role]
+  if(!p.enabled||choice.disabled||(settings.localOnly&&p.kind!=='local'))continue
+  const candidate=choice.rank||index+1
+  if(candidate<rank){rank=candidate;best=p}
+ }
+ return best
 }

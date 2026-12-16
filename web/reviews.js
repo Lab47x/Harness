@@ -218,6 +218,12 @@ export async function renderReviews(root, project, projects) {
     root.innerHTML = '<div class="rv"></div>';
     const page = $('.rv', root);
     const find = (s) => page.querySelector(s);
+    function scopeVoice(element, id) {
+        const owner = available.find(p => p.id === id);
+        element.dataset.voiceProject = owner?.id ?? '';
+        element.dataset.voiceProjectName = owner?.name ?? '';
+        element.toggleAttribute('data-no-voice', !!id && !owner);
+    }
     async function post(...[action, body]) {
         const value = await api(base, {
             project: current?.project || active?.id, repo: current?.repo || repo, id: current?.id, version: current?.version, action, ...body
@@ -326,6 +332,7 @@ export async function renderReviews(root, project, projects) {
         });
     }
     function drawList() {
+        scopeVoice(page, projectID);
         page.innerHTML = `<div class="rv-bar">
   <div class="rv-nav">${['Inbox', 'Findings', 'Analytics'].map(s => button('section', s, '', s === section ? 'rv-tab active' : 'rv-tab', s)).join('')}</div>
   <span class="rv-spacer"></span>${repos().some(p => ['GitLab', 'GitHub'].includes(grant(p).provider)) ? button('import', 'Open request', 'git-pull-request') + button('sync', 'Sync requests', 'refresh-cw', 'icon-btn') : ''}
@@ -375,6 +382,8 @@ export async function renderReviews(root, project, projects) {
     function dialog(title, body, submit, save, width = 490) {
         const box = modal(title, `<form class="rv-form">${body}<footer>${button('close', 'Cancel')}<button type="submit" class="btn primary sm">${text(submit)}</button></footer></form>`, width);
         const form = $('.rv-form', box);
+        // The shared dialog is outside the review page and needs its own scope.
+        scopeVoice(form, current?.project ?? projectID);
         const originalProject = active?.id, originalVersion = current?.version;
         $('[data-rv=close]', form).onclick = () => closeModal();
         form.onsubmit = async (event) => {
@@ -495,6 +504,7 @@ export async function renderReviews(root, project, projects) {
     function drawDetail() {
         if (!current)
             return;
+        scopeVoice(page, current.project);
         const r = current, g = grant(r.repo), open = openFindings(r), busy = r.state === 'Reviewing', stale = ['Stale', 'Closed', 'Merged'].includes(r.state);
         const blockers = open.filter(f => r.rules.block.includes(f.priority));
         const priority = levels.find(x => open.some(f => f.priority === x));
@@ -672,7 +682,7 @@ export async function renderReviews(root, project, projects) {
             .map(({ row }) => fileEntry?.name + ' · ' + (row.line || row.old) + ' ' + row.raw).join('\n');
         const external = ['replyHost', 'description', 'changes', 'comment'].includes(action);
         const version = current.version, id = current.id;
-        const key = 'reviews-draft-' + id + '-' + action + '-' + parent;
+        const key = JSON.stringify([current.project, id, action, parent]);
         const form = dialog(titles[action], `<p>${text(current.title)} · ${text(abbrev(current.head))}</p>${area('text', drafts.get(key) ?? (action === 'description' ? current.description : lines && tab === 'Changes' ? lines + '\n\n' : ''), 'Write here…', 7)}${external ? `<p>Will publish to ${text(current.url)}</p>` : ''}`, external ? 'Publish' : action === 'ask' ? 'Ask' : 'Save', async (f) => {
             if (current?.id !== id || current.version !== version)
                 throw Error('Revision changed. Open this action again.');
@@ -879,6 +889,7 @@ export async function renderReviews(root, project, projects) {
         const { name: n, value: v } = e.target;
         try {
             if (n === 'project') {
+                page.dataset.noVoice = '';
                 projectID = v;
                 repo = '';
                 filters = {};
