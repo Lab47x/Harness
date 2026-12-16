@@ -30,8 +30,20 @@ func (a *App) allowMediaExport(folder string) {
 	if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
 		return
 	}
-	info, err := os.Lstat(folder)
-	if err == nil && info.IsDir() {
+	entry, err := os.Lstat(folder)
+	if err != nil || !entry.IsDir() {
+		return
+	}
+	// On Windows Lstat can defer the file ID lookup until SameFile is
+	// called. Read the ID from an open handle while the picker is active,
+	// before the original path has a chance to be reused.
+	dir, err := os.Open(folder)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err == nil && info.IsDir() && os.SameFile(entry, info) {
 		a.studio.export = &mediaExportGrant{folder, info, time.Now().Add(2 * time.Minute)}
 	}
 }
