@@ -25,7 +25,7 @@ function isRecord(value) {
     return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 function invalidReply() {
-    return Error('Unexpected browser reply. Pair the tab again.');
+    return Error('Unexpected browser reply. Disconnect and pair the tab again.');
 }
 async function send(request) {
     if (!selectedTab)
@@ -91,11 +91,13 @@ function resetPreview() {
     el('read').hidden = false;
 }
 function render(status) {
-    peer = status;
+    peer = status === 'unknown' ? null : status;
     resetPreview();
     clearTimeout(studioExpiry);
     clearTimeout(readerExpiry);
-    el('pair').hidden = !!peer;
+    // A broken status reply does not mean the worker released its permissions.
+    el('pair').hidden = status !== null;
+    el('stop').hidden = !selectedTab || status === null;
     el('paired').hidden = !peer;
     el('project').textContent = peer?.project || '';
     el('private').hidden = !peer?.private;
@@ -138,7 +140,7 @@ async function act(task) {
             await update({ kind: 'status' });
         }
         catch {
-            render(null);
+            render('unknown');
         }
         report(isRecord(err) && typeof err.message === 'string' ? err.message : 'Request failed.', true);
     }

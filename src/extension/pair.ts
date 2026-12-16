@@ -36,7 +36,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function invalidReply() {
-  return Error('Unexpected browser reply. Pair the tab again.')
+  return Error('Unexpected browser reply. Disconnect and pair the tab again.')
 }
 
 async function send(request: PopupRequest) {
@@ -101,12 +101,14 @@ function resetPreview() {
   el('read').hidden = false
 }
 
-function render(status: ReturnType<typeof readStatus>) {
-  peer = status
+function render(status: ReturnType<typeof readStatus> | 'unknown') {
+  peer = status === 'unknown' ? null : status
   resetPreview()
   clearTimeout(studioExpiry)
   clearTimeout(readerExpiry)
-  el('pair').hidden = !!peer
+  // A broken status reply does not mean the worker released its permissions.
+  el('pair').hidden = status !== null
+  el('stop').hidden = !selectedTab || status === null
   el('paired').hidden = !peer
   el('project').textContent = peer?.project || ''
   el('private').hidden = !peer?.private
@@ -144,7 +146,7 @@ async function act(task: () => Promise<void>) {
   try {
     await task()
   } catch (err) {
-    try { await update({kind: 'status'}) } catch { render(null) }
+    try { await update({kind: 'status'}) } catch { render('unknown') }
     report(isRecord(err) && typeof err.message === 'string' ? err.message : 'Request failed.', true)
   } finally {
     for (const button of document.querySelectorAll('button')) button.disabled = false
