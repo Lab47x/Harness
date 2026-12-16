@@ -35,6 +35,7 @@ test('local static journey and guided review playback',async t=>{
  const unrecorded=await run({record:false})
  assert.equal(unrecorded.passed,true)
  assert.equal(unrecorded.frames.length,0)
+ await assert.rejects(run({record:'false'}),{code:1,stdout:''})
 
  const browser=await chromium.launch({channel:'chrome',headless:true})
  t.after(()=>browser.close())
