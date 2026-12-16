@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "Harness · Pair a tab",
+  "version": "0.2.0",
+  "description": "Share approved text or local layout checks from one tab with a Harness project. Fill a saved login privately.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {"default_popup": "pair.html", "default_title": "Pair this tab with Harness"},
+  "background": {"service_worker": "bridge.js"},
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src ws://127.0.0.1:*; base-uri 'none'; frame-ancestors 'none'"
+  }
+}

@@ -1,0 +1,117 @@
+.rv,.rv-form{font-size:13px;line-height:1.5;color:var(--ink);text-align:left;overflow-wrap:anywhere}
+.rv{max-width:1240px;margin:auto;padding:0 clamp(16px,3vw,44px) 40px;container-type:inline-size}
+.rv button,.rv-form button{font:inherit;cursor:pointer}
+.rv button:disabled,.rv-form button:disabled{opacity:.5;cursor:default}
+.rv :is(.rv-link,.rv-file,.rv-row,.rv-tab,.rv-node,.rv-line,.rv-inline-note),.rv-repos button{border:0;background:transparent;color:inherit;text-align:left}
+.rv :is(h2,h3,h4,p),.rv-form :is(h4,p){margin:0}
+.rv h3{font-size:15px;font-weight:600;letter-spacing:-.25px}
+.rv h4,.rv-form h4{font-size:12px;font-weight:600}
+.rv :is(small,time),.rv-form p,.rv-tiny,.rv-meta,.rv-stat,.rv-empty p,.rv-status,.rv-delivery{color:var(--muted);font-size:12px}
+.rv-bar,.rv-filters,.rv-nav,.rv-heading,.rv-inline,.rv-stat,.rv-meta,.rv-actions,.rv-title,.rv-diagram,.rv-finding header,.rv-repos button,.rv-patch header,.rv-result summary,.rv-count,.rv-form footer{display:flex;align-items:center;gap:10px}
+.rv-bar{min-height:60px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:8px}
+.rv-spacer{flex:1}
+.rv-nav{align-self:stretch;gap:22px}
+.rv .rv-tab{color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;padding:0 1px;white-space:nowrap;font-weight:500}
+.rv .rv-tab.active,.rv .rv-tab:hover{color:var(--ink);border-color:currentColor}
+.rv-filters{padding:19px 0 16px;flex-wrap:wrap}
+.rv-extra{padding-top:0}
+.rv-filters select,.rv-heading select,.rv-form :is(input:not([type=checkbox]),textarea,select){border:1px solid var(--line);border-radius:7px;background:var(--bg);font:inherit;color:var(--ink);padding:6px 9px;min-width:0;max-width:100%;box-sizing:border-box}
+.rv-filters select,.rv-heading select{font-size:12px;max-width:185px}
+.rv-search{display:flex;align-items:center;gap:9px;color:var(--muted);flex:1;min-width:165px}
+.rv .rv-search input{border:none;border-radius:0;background:none;box-shadow:none;padding:4px 0;min-width:0;font-size:13px;width:100%}
+.rv .rv-row{width:100%;display:flex;align-items:center;gap:16px;padding:15px 10px;border-top:1px solid var(--line)}
+.rv-row>svg,.rv-row strong span,.rv-slash{color:var(--muted)}
+.rv-row>div{min-width:0;flex:1}
+.rv-row :is(strong,small),.rv-repos small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rv-row strong{font-weight:550;margin-bottom:3px}
+.rv-tiny{display:flex;align-items:center;gap:5px}
+.rv-status{font-size:11px;font-weight:500;white-space:nowrap;background:var(--panel);line-height:20px;border-radius:5px;padding:1px 7px}
+.rv-status:is([data-state=Ready],[data-state=Merged],[data-state=Passed],[data-state=Fixed]){color:#247154;background:#e9f6ee}
+.rv-status:is([data-state=Blocked],[data-state=P0],[data-state=P1],[data-state=Failed],[data-state="Changes requested"]){color:#a54122;background:#fcefe8}
+.rv-status:is([data-state=Reviewing],[data-state=Running],[data-state=Open]){color:#436c99;background:#edf3fa}
+.rv-empty{display:grid;justify-items:center;text-align:center;align-content:center;gap:12px;min-height:320px;padding:40px 20px}
+.rv-empty h3{font-size:18px;font-weight:550}
+.rv-empty p{max-width:330px;line-height:1.65;font-size:13px;margin-bottom:7px}
+.rv-glyph{display:grid;place-items:center;width:55px;height:55px;border-radius:17px;color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--bg));margin-bottom:5px}
+.rv-repos{padding:21px 0;border-top:1px solid var(--line)}
+.rv-repos h4{color:var(--muted);margin-bottom:9px}
+.rv-repos button{width:100%;padding:10px 8px;border-radius:7px}
+.rv-repos small{margin-left:auto}
+.rv-repos svg{color:var(--muted);flex:none}
+.rv :is(.rv-row,.rv-file,.rv-repos button,.rv-node,.rv-inline-note):hover,.rv .rv-file.active{background:var(--panel)}
+.rv-heading{justify-content:space-between;margin:24px 0 12px}
+.rv-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:15px;padding:25px 0;border-block:1px solid var(--line)}
+.rv-metrics span{color:var(--muted);font-size:12px}
+.rv-metrics strong{display:block;font-size:23px;font-weight:500}
+.rv-count{margin:14px 0}
+.rv-count div{flex:1;border-radius:8px;background:var(--panel);overflow:hidden}
+.rv-count i{display:block;height:6px;background:var(--accent)}
+.rv-summary{padding:25px 0 15px}
+.rv-title,.rv-meta,.rv-stat,.rv-diagram,.rv-actions,.rv-inline,.rv-finding header{flex-wrap:wrap}
+.rv-title{align-items:baseline}
+.rv-title h2{font-size:20px;font-weight:550;letter-spacing:-.55px}
+.rv-meta{margin-top:7px;gap:6px}
+.rv-stat{gap:24px;margin-top:20px}
+.rv-stat b{color:var(--ink);font-weight:550;margin-left:4px}
+.rv-sub{height:45px;border-bottom:1px solid var(--line);overflow-x:auto}
+.rv-overview{padding:16px 0 30px}
+.rv-overview p,.rv-result>div{white-space:pre-wrap;line-height:1.7;margin:10px 0}
+.rv-link,.rv-file{display:inline-flex;align-items:center;gap:5px}
+.rv .rv-link{font-size:12px;padding:3px 0;color:var(--muted)}
+.rv .rv-link:hover{color:var(--ink);text-decoration:underline}
+.rv-diagram{color:var(--muted);padding:12px 0}
+.rv .rv-node{font-size:12px;padding:3px 8px;border:1px solid var(--line);border-radius:6px}
+.rv-result{border-top:1px solid var(--line)}
+.rv-result summary{padding:14px 5px;cursor:pointer;list-style:none}
+.rv-result summary::-webkit-details-marker{display:none}
+.rv-result b,.rv-finding b,.rv-patch b{font-weight:550}
+.rv-result>div{padding:0 30px 10px;margin:0}
+.rv-actions{margin:13px 0}
+.rv-finding{border-top:1px solid var(--line);padding:18px 2px}
+.rv-finding h3{margin-top:8px}
+.rv-diff{display:grid;grid-template-columns:minmax(140px,21%) minmax(0,1fr)}
+.rv-diff aside{border-right:1px solid var(--line);padding:13px 10px 8px 0}
+.rv-diff h4{color:var(--muted);margin:8px 0}
+.rv .rv-file{padding:6px 5px;width:100%;font-size:12px;border-radius:5px}
+.rv-file svg{flex:none}
+.rv-patch header,.rv-patch .rv-actions{padding:9px 13px}
+.rv-patch header{font-size:12px}
+.rv .rv-inline-note{padding:8px 12px;color:var(--accent);display:flex;align-items:center;gap:8px;font-size:12px}
+.rv-code{overflow:auto;max-height:55vh;border-block:1px solid var(--line)}
+.rv .rv-line{display:flex;width:max-content;min-width:100%;padding:0;white-space:pre;text-align:left;font:12px/1.8 ui-monospace,monospace;tab-size:4}
+.rv-line span{display:inline-block;width:4ch;text-align:right;padding:0 5px;color:var(--muted);user-select:none;box-sizing:content-box}
+.rv-line code{font:inherit;padding:0 10px}
+.rv-line[data-kind="+"]{background:#e6f7ec}
+.rv-line[data-kind="-"]{background:#fcecea}
+.rv-line[data-kind=meta]{background:var(--panel);color:var(--muted)}
+.rv .rv-line:is(:focus,.selected,:hover){outline:none;background:#e0edff}
+.rv-form,.rv-field,.rv-policy,.rv-remote:not([hidden]){display:grid;gap:13px;min-width:0}
+.rv-field{gap:5px;font-size:12px;font-weight:500}
+.rv-form :is(input:not([type=checkbox]),textarea,select){width:100%;font-weight:400;font-size:13px}
+.rv-form textarea{line-height:1.5;resize:vertical}
+.rv-form details{padding:8px 0;border-block:1px solid var(--line)}
+.rv-form details>*+*{margin-top:9px}
+.rv-form summary{cursor:pointer}
+.rv-check{display:flex;align-items:center;gap:5px;font-size:12px}
+.rv-check input[type=checkbox]{width:14px;height:14px;margin:0;accent-color:var(--ink)}
+.rv-policy{padding:3px 3px 5px 0;max-height:49vh;overflow:auto}
+.rv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.rv-effective{font-size:12px;border-radius:7px;background:var(--panel);padding:10px}
+.rv-form footer{justify-content:flex-end}
+.rv-form p{white-space:pre-wrap}
+@container(max-width:600px){
+ .rv-tiny,.rv-row time,.rv-result small{display:none}
+ .rv-bar,.rv-filters{gap:5px}
+ .rv-nav{gap:13px;min-height:40px}
+ .rv-diff{grid-template-columns:minmax(0,1fr)}
+ .rv-diff aside{display:flex;overflow:auto;border:0}
+ .rv-diff h4{display:none}
+ .rv .rv-file{white-space:nowrap}
+ .rv-search{flex-basis:100%}
+ .rv .rv-row{gap:8px}
+}
+.rv .rv-line,.rv .rv-file,.rv .rv-inline-note,.rv-repos button{justify-content:flex-start}
+.rv-filters select,.rv-heading select{width:auto}
+.rv .rv-line{gap:0}
+.rv-form [hidden]{display:none}
+.rv .rv-patch header b{min-width:0}

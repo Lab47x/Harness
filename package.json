@@ -1,0 +1,20 @@
+{
+  "name": "harness",
+  "version": "0.1.0-beta.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "assets": "node tools/assets.mjs",
+    "test": "go test ./... && node tools/extension-test.mjs",
+    "dev": "go run . -web 4782 -dev",
+    "build": "bash build.sh",
+    "test:ui": "node tools/smoke.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource/newsreader": "^5.3.1",
+    "lucide": "^1.92.0",
+    "playwright-core": "^1.66.0"
+  },
+  "license": "SEE LICENSE IN LICENSE"
+}

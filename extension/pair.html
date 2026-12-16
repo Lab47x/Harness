@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Pair with Harness</title>
+  <style>
+    * { box-sizing: border-box }
+    [hidden] { display: none !important }
+    body { font: 13px/1.48 system-ui,sans-serif; width: 340px; margin: 0; padding: 20px; color: #262724 }
+    h1 { font-size: 17px; letter-spacing: -.04em; font-weight: 600; margin: 0 }
+    h2 { font-size: 13px; font-weight: 580; margin: 14px 0 4px }
+    p { color: #72736e; margin: 6px 0 14px; overflow-wrap: anywhere }
+    #site { display: flex; align-items: center; gap: 7px; font-size: 12px; padding-bottom: 14px; margin-bottom: 15px; border-bottom: 1px solid #e4e4df }
+    #site::before { content: ''; display: block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #e45632 }
+    #project { font-weight: 600; color: #262724 }
+    button,input,pre { font: inherit; display: block; width: 100%; border: 1px solid #dfdfd8; border-radius: 8px; padding: 9px 12px; margin: 7px 0 }
+    pre { max-height: 170px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f7f7f5; font-size: 12px }
+    button { font-weight: 520; cursor: pointer; background: #fff; color: #262724 }
+    button:hover { background: #f7f7f5 }
+    button.primary { border-color: #262724; background: #262724; color: #fff }
+    button.primary:hover { background: #43443e }
+    button:disabled { cursor: default; opacity: .55 }
+    #result { color: #43765b; margin-bottom: 0 }
+    #result:empty { display: none }
+    #result.error { color: #b34328 }
+  </style>
+</head>
+<body>
+  <h1>Harness</h1>
+  <p id="site">Checking selected tab…</p>
+  <form id="pair" hidden autocomplete="off">
+    <label for="code">Project pairing code</label>
+    <input id="code" required type="password" autocomplete="off" spellcheck="false" placeholder="Paste the code from Harness">
+    <button class="primary" type="submit">Pair this tab</button>
+    <p>Pairing shares the site address for this document. You choose which text to share. Navigation ends the connection.</p>
+  </form>
+  <section id="paired" hidden>
+    <p>Connected to <bdi id="project"></bdi></p>
+    <section id="automation" hidden>
+      <h2>Local preview access</h2>
+      <p>Let this project inspect layout counts and scroll this tab up or down. No page text, clicks or form submissions.</p>
+      <button id="allow">Allow checks and scrolling · 5 min</button>
+      <button id="revoke" hidden>Revoke checks and scrolling</button>
+    </section>
+    <div id="read">
+      <button id="selection">Preview selection</button>
+      <button id="page">Preview visible text</button>
+      <button id="layout" hidden>Run local layout checks</button>
+      <p>Review up to 2,000 characters before sharing. Forms and private fields are excluded.</p>
+    </div>
+    <div id="preview" hidden>
+      <h2>Review before sharing</h2>
+      <pre dir="auto" id="text"></pre>
+      <p>Check for private information. Shared text stays in Harness until you attach it, clear it or disconnect.</p>
+      <button id="share" class="primary">Share with project</button>
+      <button id="cancel">Cancel</button>
+    </div>
+    <p id="private" hidden>This tab is private for sign-in. Disconnect and pair again when you finish.</p>
+    <button id="stop">Take over and disconnect</button>
+  </section>
+  <p id="result" role="status"></p>
+  <script src="pair.js"></script>
+</body>
+</html>

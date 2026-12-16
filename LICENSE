@@ -1,0 +1,50 @@
+Harness Personal Use License 1.0
+
+Copyright (c) 2026 Harness contributors
+
+1. Permission
+
+Each copyright holder grants you, as an individual, a worldwide, royalty-free,
+non-exclusive permission to obtain, read, build, run, copy, and modify the
+Harness source code and binaries solely for your own personal, noncommercial
+purposes. Examples include private study, learning, and unpaid hobby projects.
+
+You may share unmodified or modified copies free of charge with other
+individuals for the same purposes. Include this license and the original
+copyright and attribution notices with every copy. Mark any modifications
+and keep the Harness portions under this license. You may submit your
+modifications to the project under these terms.
+
+2. Limits
+
+You may not use Harness for commercial purposes or on behalf of an employer,
+client, business, or other organization. This includes paid services, internal
+business operations, products offered for sale, monetized channels, sponsored
+work, and services supported by advertising. You may not sell, rent, sublicense,
+or offer Harness as a hosted service. Any use beyond this grant requires
+separate permission from the applicable copyright holders.
+
+This license does not claim ownership of your input or output. It limits how
+you may use the software itself. It grants no trademark rights. It does not
+limit rights you have under applicable law or the terms governing public
+viewing and forking on the repository hosting service.
+
+3. Third-party components
+
+Separate third-party components retain their own licenses. This license does
+not restrict any rights granted independently for those components. See
+web/THIRD_PARTY.txt and packaging/GO_NOTICES.txt in the source distribution
+or THIRD_PARTY.txt and GO_NOTICES.txt in the desktop package.
+
+4. Termination
+
+These permissions terminate if you violate these terms. You must then stop
+using and distributing Harness unless the copyright holders grant permission.
+
+5. Disclaimer
+
+To the fullest extent permitted by applicable law, the software is provided
+as is, without warranties of any kind, including merchantability, fitness for
+a particular purpose, and noninfringement. To that same extent the authors
+and copyright holders are not liable for any claims, losses, or damages
+arising from the software or its use.

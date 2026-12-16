@@ -1,0 +1,105 @@
+name: Desktop builds
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Install Linux webview libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev pkg-config xvfb xauth dbus-x11 ffmpeg
+      - name: Check runner WebView2 runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $keys = @("HKLM:\SOFTWARE\WOW6432Node\$client", "HKCU:\SOFTWARE\$client")
+          $present = Get-ItemProperty -Path $keys -Name pv -ErrorAction SilentlyContinue |
+            Where-Object { $_.pv -and $_.pv -ne '0.0.0.0' }
+          if (-not $present) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature -FilePath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') {
+              throw 'Unexpected WebView2 installer signature.'
+            }
+            $result = Start-Process -FilePath $installer -ArgumentList '/silent','/install' -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "WebView2 install failed with $($result.ExitCode)" }
+          }
+      - name: Bundle UI assets
+        shell: bash
+        run: |
+          npm ci --ignore-scripts
+          node tools/assets.mjs
+      - name: Test
+        shell: bash
+        run: |
+          go mod verify
+          go vet ./...
+          node tools/extension-test.mjs
+          go test ./...
+      - name: Package desktop app
+        id: package
+        shell: bash
+        run: ./build.sh
+      - name: Extract and verify contents
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: |
+          mkdir dist/verify
+          case "$RUNNER_OS" in
+            macOS) ditto -x -k "dist/$ARCHIVE" dist/verify ;;
+            Windows) powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; Expand-Archive -LiteralPath (Join-Path dist $env:ARCHIVE) -DestinationPath dist/verify' ;;
+            Linux) tar -xzf "dist/$ARCHIVE" -C dist/verify ;;
+          esac
+          cmp LICENSE dist/verify/LICENSE
+          cmp extension/manifest.json dist/verify/extension/manifest.json
+          test -s dist/verify/THIRD_PARTY.txt
+          test -s dist/verify/GO_NOTICES.txt
+          cat dist/verify/VERSION.txt
+      - name: Check macOS startup
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --strict dist/verify/Harness.app
+          dist/verify/Harness.app/Contents/MacOS/Harness -verify-ui
+      - name: Check Windows WebView2 startup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '& ./dist/verify/Verify.ps1'
+      - name: Check Linux startup
+        if: runner.os == 'Linux'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: timeout 45s dbus-run-session -- xvfb-run -a dist/verify/Harness -verify-ui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.package.outputs.archive }}
+          path: dist/${{ steps.package.outputs.archive }}
+          compression-level: 0
+          if-no-files-found: error
