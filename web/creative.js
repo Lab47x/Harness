@@ -1,6 +1,7 @@
 import {api,esc,icon,btn,ib,fields,options,modal,closeModal,toast,$,$$,foot,shortDate,activeStudioGrant} from './ui.js'
 import {workflows,workflowResults,openDraft} from './workflows.js'
 
+import {openImageSettings,imageRouteLabel} from './image-settings.js'
 const glyph={image:'image',video:'clapperboard',audio:'audio-lines',link:'globe',text:'file-text',auto:'sparkles'}
 const timecode=t=>[Math.floor(t/60),Math.floor(t%60)].map(x=>String(x).padStart(2,'0')).join(':')
 const types=[['auto','Auto'],['video','Video'],['image','Image'],['text','Brief']]
@@ -43,7 +44,7 @@ export async function creative(root,{project,account,showProject},composer,selec
  const el=q=>$(q,root)
  const input=composer('Describe an edit or ask for a new version…',async prompt=>{
   if(active())throw Error('Wait for the current version or stop it first.')
-  if(kind==='image'&&!state.hasImageKey){imageSettings();throw Error('Connect your image model to continue.')}
+  if(kind==='image'&&!state.imageReady){imageSettings();throw Error('Connect your image model to continue.')}
   const sourceIds=[...chosen].filter(id=>state.sources.some(s=>s.id===id))
   const player=el('.cr-preview video')
   if(player){player.pause();playhead=player.currentTime||0}
@@ -75,7 +76,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   let msg=''
   if(kind==='image'){
    const count=state.sources.filter(s=>chosen.has(s.id)&&s.kind==='image').length+(currentItem()?.kind==='image'?1:0)
-   msg=`OpenAI Images · ${count?count+' image'+(count===1?'':'s')+' and prompt':'Prompt only'} · API charges apply`
+   msg=`${imageRouteLabel(state)} · ${count?count+' image'+(count===1?'':'s')+' and prompt':'Prompt only'} · Remote providers may charge`
   }else if(!state.ffmpeg&&kind==='video')msg='Install FFmpeg and ffprobe for local video previews.'
   if(msg)el('.cr-modes').insertAdjacentHTML('afterend',`<p class="cr-note">${esc(msg)} ${kind==='video'?btn('Setup guide','','cr-ffmpeg','link'):''}</p>`)
   showTime()
@@ -281,10 +282,7 @@ export async function creative(root,{project,account,showProject},composer,selec
   check()
  }
  function imageSettings(){
-  const m=modal('Image generation',`<form data-sensitive>${fields('OpenAI image model','imageModel',state.imageModel)}
-    ${fields('API key','imageKey','',state.hasImageKey?'Saved in system keychain':'Enter an OpenAI API key','password')}
-    <p class="hint">Image requests send the prompt and selected reference images to OpenAI. Local-only projects block this connection.</p>${foot('Save settings')}</form>`)
-  $('form',m).onsubmit=async e=>{e.preventDefault();state=await post({action:'settings',...Object.fromEntries(new FormData(e.target))});closeModal();toast('Image settings saved')}
+  openImageSettings(state,post,next=>{state=next;setMode(kind)})
  }
  function ffmpegGuide(){
   const m=modal('Set up local video rendering',`<p>Install a build of FFmpeg that includes ffprobe, H.264 encoding and the drawtext filter for captions. Add both executables to your system PATH and restart Harness.</p>

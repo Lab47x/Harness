@@ -50,10 +50,6 @@ type mediaSource struct {
 	Origin   string  `json:"origin,omitempty"`
 	path     string
 }
-type mediaSettings struct {
-	ImageModel  string `json:"imageModel"`
-	HasImageKey bool   `json:"hasImageKey"`
-}
 type mediaState struct {
 	mediaSettings
 	Workflows []creativeWorkflow `json:"workflows"`
@@ -119,9 +115,9 @@ type mediaAction struct {
 	Tags          []string          `json:"tags"`
 	SourceIDs     []string          `json:"sourceIds"`
 	Playhead      float64           `json:"playhead"`
-	ImageModel    string            `json:"imageModel"`
-	ImageKey      string            `json:"imageKey"`
-	scheduled     bool
+
+	ImageProviders []imageProvider `json:"imageProviders"`
+	scheduled      bool
 }
 
 func (a *App) mediaActive(id string) bool {
@@ -229,10 +225,11 @@ func (a *App) mediaData(p Project) (mediaState, error) {
 	_, ff := exec.LookPath("ffmpeg")
 	_, fp := exec.LookPath("ffprobe")
 	state.FFmpeg = ff == nil && fp == nil
-	state.ImageModel = "gpt-image-1.5"
-	if err := a.load("media-settings-"+p.ID, &state.mediaSettings); err != nil {
+	settings, err := a.readImageSettings(p.ID)
+	if err != nil {
 		return state, err
 	}
+	state.mediaSettings = settings
 	if err := a.load("media-items-"+p.ID, &state.Items); err != nil {
 		return state, err
 	}
@@ -360,21 +357,7 @@ func (a *App) registerMedia(m *http.ServeMux) {
 				}
 				a.studio.mu.Unlock()
 			case "settings":
-				var settings mediaSettings
-				if err = a.load("media-settings-"+p.ID, &settings); err != nil {
-					break
-				}
-				settings.ImageModel = strings.TrimSpace(q.ImageModel)
-				if settings.ImageModel == "" {
-					settings.ImageModel = "gpt-image-1.5"
-				}
-				if q.ImageKey != "" {
-					if err = a.putSecret("media-image-"+p.ID, q.ImageKey); err != nil {
-						break
-					}
-					settings.HasImageKey = true
-				}
-				err = a.save("media-settings-"+p.ID, settings)
+				err = a.saveImageSettings(p.ID, q.ImageProviders)
 			case "import":
 				err = a.importMedia(r.Context(), p, q.SourceIDs)
 			case "", "start":
@@ -689,16 +672,6 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 		if q.scheduled {
 			return errors.New("image spending requires an interactive request")
 		}
-		if a.localOnly(p.ID) {
-			return errors.New("this project allows local models only")
-		}
-		if !state.HasImageKey {
-			return errors.New("configure an image API key to generate or revise images")
-		}
-		key, err := a.getSecret("media-image-" + p.ID)
-		if err != nil || key == "" {
-			return errors.New("unlock the image API key")
-		}
 		var inputs []string
 		if q.Kind == "image" && previous.Kind == "image" && previous.Path != "" && q.ParentID != "" {
 			inputs = append(inputs, previous.Path)
@@ -715,7 +688,7 @@ func (a *App) produce(ctx context.Context, p Project, q mediaAction, previous me
 			}
 		}
 		x.Path = filepath.Join(a.mediaDir(p.ID), x.ID+".png")
-		return imageRequest(ctx, state.ImageModel, key, plan.ImagePrompt, inputs, x.Path)
+		return a.generateImage(ctx, p.ID, state.mediaSettings, plan.ImagePrompt, inputs, x.Path)
 	}
 	return errors.New("the planner returned an unsupported output type")
 }
